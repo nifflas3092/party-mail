@@ -102,4 +102,5 @@ ns.DEFAULTS = {
     minimap = { angle = 210, hide = false },
     note = "",
     scale = 1,
+    optScale = 1,
 }

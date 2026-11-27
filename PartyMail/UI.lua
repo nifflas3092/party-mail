@@ -350,14 +350,73 @@ end
 ns.Refresh = refresh
 
 ------------------------------------------------------------------------
--- Options panel
+-- Window scaling (shared by the main window and the options window)
 ------------------------------------------------------------------------
+local MIN_SCALE, MAX_SCALE = 0.6, 1.8
+
+-- Scale a window, keeping its top-left corner where it is on screen.
+local function applyScale(f, dbKey, s, quiet, what)
+    s = tonumber(s)
+    if not s then return end
+    s = math.max(MIN_SCALE, math.min(MAX_SCALE, math.floor(s * 100 + 0.5) / 100))
+    ns.db[dbKey] = s
+    if not f then return end
+    local old = f:GetScale() or 1
+    local left, top = f:GetLeft(), f:GetTop()
+    f:SetScale(s)
+    if left and top then
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / s, top * old / s)
+    end
+    if not quiet then ns.Print(("%s size %d%%."):format(what or "Window", s * 100)) end
+end
+
+-- A- / A+ buttons left of `anchor`, plus a drag grip in the bottom-right corner.
+local function addSizeControls(f, anchor, dbKey, baseWidth, what)
+    local set = function(v, quiet) applyScale(f, dbKey, v, quiet, what) end
+    local bigger = button(f, "A+", 28, 20)
+    bigger:SetPoint("RIGHT", anchor, "LEFT", -2, 0)
+    bigger:SetScript("OnClick", function() set((ns.db[dbKey] or 1) + 0.1) end)
+    tooltip(bigger, { "Bigger", "Makes this window bigger. You can also drag the bottom-right corner." })
+    local smaller = button(f, "A-", 28, 20)
+    smaller:SetPoint("RIGHT", bigger, "LEFT", -2, 0)
+    smaller:SetScript("OnClick", function() set((ns.db[dbKey] or 1) - 0.1) end)
+    tooltip(smaller, { "Smaller", "Makes this window smaller. You can also drag the bottom-right corner." })
+
+    local grip = CreateFrame("Button", nil, f)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", -3, 3)
+    grip:SetFrameLevel(f:GetFrameLevel() + 30)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function(self)
+        local startX = GetCursorPosition()
+        local startScale = ns.db[dbKey] or 1
+        local ui = UIParent:GetEffectiveScale()
+        self:SetScript("OnUpdate", function()
+            local x = GetCursorPosition()
+            set(startScale * (1 + ((x - startX) / ui) / (baseWidth * startScale)), true)
+        end)
+    end)
+    grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    tooltip(grip, { "Resize", "Drag to make this window bigger or smaller." })
+end
+
+------------------------------------------------------------------------
+-- Options window (its own movable, resizable window)
+------------------------------------------------------------------------
+local OW, OH = 640, 600
+local optFrame
+
 local function checkbox(parent, text, get, set, y)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-    cb:SetSize(24, 24)
-    cb:SetPoint("TOPLEFT", 16, y)
-    local fs = label(cb, "GameFontHighlightSmall", text)
-    fs:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    cb:SetSize(28, 28)
+    cb:SetPoint("TOPLEFT", 24, y)
+    local fs = label(cb, "GameFontHighlight", text)
+    fs:SetPoint("LEFT", cb, "RIGHT", 6, 1)
+    fs:SetWidth(OW - 90)
+    fs:SetJustifyH("LEFT")
     cb:SetScript("OnShow", function(self) self:SetChecked(get()) end)
     cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false); refresh() end)
     return cb
@@ -365,80 +424,135 @@ end
 
 local function editbox(parent, w, numeric)
     local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
-    e:SetSize(w, 20)
+    e:SetSize(w, 24)
     e:SetAutoFocus(false)
-    if numeric then e:SetNumeric(true); e:SetMaxLetters(2) end
+    if ChatFontNormal then e:SetFontObject(ChatFontNormal) end
+    if numeric then e:SetNumeric(true); e:SetMaxLetters(2); e:SetJustifyH("CENTER") end
     e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     return e
 end
 
-local function buildOptions(parent)
-    local o = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    o:SetPoint("TOPLEFT", 8, -150)
-    o:SetPoint("BOTTOMRIGHT", -8, 34)
-    backdrop(o, 0.03, 0.04, 0.06, 0.99)
-    o:SetFrameLevel(parent:GetFrameLevel() + 20)
+local function section(parent, text, y)
+    local fs = label(parent, "GameFontNormalLarge", text)
+    fs:SetPoint("TOPLEFT", 20, y)
+    local line = parent:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(0.35, 0.45, 0.55, 0.5)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 20, y - 22)
+    line:SetPoint("TOPRIGHT", -20, y - 22)
+    return fs
+end
+
+local function buildOptions()
+    local o = CreateFrame("Frame", "PartyMailOptionsFrame", UIParent, "BackdropTemplate")
+    o:SetSize(OW, OH)
+    o:SetFrameStrata("DIALOG")
+    o:SetMovable(true)
+    o:SetClampedToScreen(true)
     o:EnableMouse(true)
+    o:RegisterForDrag("LeftButton")
+    o:SetScript("OnDragStart", o.StartMoving)
+    o:SetScript("OnDragStop", o.StopMovingOrSizing)
+    backdrop(o, 0.04, 0.05, 0.07, 0.98)
     o:Hide()
+    if UISpecialFrames then table.insert(UISpecialFrames, "PartyMailOptionsFrame") end
     local db = function() return ns.db end
 
-    local t = label(o, "GameFontNormal", "Options")
-    t:SetPoint("TOPLEFT", 16, -10)
+    local title = label(o, "GameFontNormalHuge", "Party Mail Options")
+    if not title:GetFont() then title:SetFontObject("GameFontNormalLarge") end
+    title:SetPoint("TOPLEFT", 20, -16)
+    local close = CreateFrame("Button", nil, o, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -2, -2)
+    addSizeControls(o, close, "optScale", OW, "Options window")
 
+    local y = -58
+    section(o, "General", y)
+    y = y - 36
     checkbox(o, "Quiet mode: keep applicant whispers out of your chat window while recruiting",
-        function() return db().quiet end, function(v) db().quiet = v end, -30)
+        function() return db().quiet end, function(v) db().quiet = v end, y)
+    y = y - 34
     checkbox(o, "Play a sound when a new applicant whispers",
-        function() return db().sound end, function(v) db().sound = v end, -54)
+        function() return db().sound end, function(v) db().sound = v end, y)
+    y = y - 34
     checkbox(o, "Open the inbox when the first applicant whispers",
-        function() return db().autoOpen end, function(v) db().autoOpen = v end, -78)
-    checkbox(o, "Show minimap button",
+        function() return db().autoOpen end, function(v) db().autoOpen = v end, y)
+    y = y - 34
+    checkbox(o, "Show the minimap button",
         function() return not db().minimap.hide end,
-        function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, -102)
+        function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, y)
 
-    local gapL = label(o, "GameFontHighlightSmall", "XP rule: the group gets no XP when someone is more than")
-    gapL:SetPoint("TOPLEFT", 20, -136)
-    local gap = editbox(o, 26, true)
-    gap:SetPoint("LEFT", gapL, "RIGHT", 8, 0)
-    local gapL2 = label(o, "GameFontHighlightSmall", "levels above an enemy (Blizzard has changed this before).")
-    gapL2:SetPoint("LEFT", gap, "RIGHT", 4, 0)
+    y = y - 50
+    section(o, "Dungeon XP rule", y)
+    y = y - 38
+    local gapL = label(o, "GameFontHighlight", "No XP for the group when someone is more than")
+    gapL:SetPoint("TOPLEFT", 28, y)
+    local gap = editbox(o, 36, true)
+    gap:SetPoint("LEFT", gapL, "RIGHT", 10, 0)
+    local gapL2 = label(o, "GameFontHighlight", "levels above an enemy.")
+    gapL2:SetPoint("LEFT", gap, "RIGHT", 8, 0)
     gap:SetScript("OnShow", function(self) self:SetText(db().xpGap) end)
     gap:SetScript("OnTextChanged", function(self, user)
         local v = tonumber(self:GetText()); if user and v and v > 0 then db().xpGap = v; ns.Resort() end
     end)
+    local gapHint = label(o, "GameFontDisable", "Blizzard has changed this rule before - if it changes again, update the number here.")
+    gapHint:SetPoint("TOPLEFT", 28, y - 24)
 
-    local expL = label(o, "GameFontHighlightSmall", "Forget applicants after")
-    expL:SetPoint("TOPLEFT", 20, -160)
-    local exp = editbox(o, 26, true)
-    exp:SetPoint("LEFT", expL, "RIGHT", 8, 0)
-    local expL2 = label(o, "GameFontHighlightSmall", "minutes of silence.")
-    expL2:SetPoint("LEFT", exp, "RIGHT", 4, 0)
+    y = y - 58
+    local expL = label(o, "GameFontHighlight", "Forget applicants after")
+    expL:SetPoint("TOPLEFT", 28, y)
+    local exp = editbox(o, 36, true)
+    exp:SetPoint("LEFT", expL, "RIGHT", 10, 0)
+    local expL2 = label(o, "GameFontHighlight", "minutes without a new whisper.")
+    expL2:SetPoint("LEFT", exp, "RIGHT", 8, 0)
     exp:SetScript("OnShow", function(self) self:SetText(db().expireMin) end)
     exp:SetScript("OnTextChanged", function(self, user)
         local v = tonumber(self:GetText()); if user and v and v > 0 then db().expireMin = v end
     end)
 
-    local tl = label(o, "GameFontNormalSmall", "Quick replies  |cff888888({role} = a role you still need, {dungeon} = your dungeon)|r")
-    tl:SetPoint("TOPLEFT", 20, -188)
+    y = y - 46
+    section(o, "Quick replies", y)
+    local hint = label(o, "GameFontDisable", "{role} = a role you still need     {dungeon} = your dungeon")
+    hint:SetPoint("TOPLEFT", 200, y - 4)
+    y = y - 36
     for i = 1, 4 do
-        local e = editbox(o, W - 70, false)
+        local n = label(o, "GameFontNormal", i .. ".")
+        n:SetPoint("TOPLEFT", 28, y - 4)
+        local e = editbox(o, OW - 90, false)
         e:SetMaxLetters(200)
-        e:SetPoint("TOPLEFT", 26, -204 - (i - 1) * 22)
+        e:SetPoint("TOPLEFT", 52, y)
         e:SetScript("OnShow", function(self) self:SetText(db().templates[i] or "") end)
         e:SetScript("OnTextChanged", function(self, user) if user then db().templates[i] = self:GetText() end end)
+        y = y - 32
     end
 
-    local nl = label(o, "GameFontNormalSmall", "Extra text added to the end of your LFG post (optional)")
-    nl:SetPoint("TOPLEFT", 20, -298)
-    local note = editbox(o, W - 70, false)
+    y = y - 18
+    section(o, "LFG post", y)
+    y = y - 36
+    local nl = label(o, "GameFontHighlight", "Extra text added to the end of your post (optional):")
+    nl:SetPoint("TOPLEFT", 28, y)
+    local note = editbox(o, OW - 66, false)
     note:SetMaxLetters(80)
-    note:SetPoint("TOPLEFT", 26, -314)
+    note:SetPoint("TOPLEFT", 32, y - 22)
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
     note:SetScript("OnTextChanged", function(self, user) if user then db().note = self:GetText(); refresh() end end)
 
-    local by = label(o, "GameFontDisableSmall", "Party Mail by Khabana Games - never auto-invites or auto-replies: every invite and message is your click.")
-    by:SetPoint("BOTTOMLEFT", 16, 8)
+    local by = label(o, "GameFontDisable", "Party Mail by Khabana Games - never auto-invites or auto-replies. Every action is your click.")
+    by:SetPoint("BOTTOMLEFT", 20, 14)
     return o
+end
+
+function ns.ToggleOptions()
+    if not optFrame then
+        optFrame = buildOptions()
+        optFrame:SetScale(ns.db.optScale or 1)
+        if frame and frame:GetRight() then
+            optFrame:SetPoint("TOPLEFT", frame, "TOPRIGHT", 8, 0)
+        else
+            optFrame:SetPoint("CENTER")
+        end
+    end
+    optFrame:SetShown(not optFrame:IsShown())
 end
 
 ------------------------------------------------------------------------
@@ -471,35 +585,7 @@ local function build()
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
 
-    -- Size controls: A- / A+ in the title bar, and a drag grip in the corner
-    local bigger = button(frame, "A+", 28, 20)
-    bigger:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    bigger:SetScript("OnClick", function() ns.SetScale((ns.db.scale or 1) + 0.1) end)
-    tooltip(bigger, { "Bigger", "Makes the window bigger. You can also drag the bottom-right corner, or type /pmail scale 1.2" })
-    local smaller = button(frame, "A-", 28, 20)
-    smaller:SetPoint("RIGHT", bigger, "LEFT", -2, 0)
-    smaller:SetScript("OnClick", function() ns.SetScale((ns.db.scale or 1) - 0.1) end)
-    tooltip(smaller, { "Smaller", "Makes the window smaller. You can also drag the bottom-right corner, or type /pmail scale 0.8" })
-
-    local grip = CreateFrame("Button", nil, frame)
-    grip:SetSize(16, 16)
-    grip:SetPoint("BOTTOMRIGHT", -3, 3)
-    grip:SetFrameLevel(frame:GetFrameLevel() + 30)
-    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnMouseDown", function(self)
-        local cx = GetCursorPosition()
-        local startX, startScale = cx, ns.db.scale or 1
-        local ui = UIParent:GetEffectiveScale()
-        self:SetScript("OnUpdate", function()
-            local x = GetCursorPosition()
-            local deltaPx = (x - startX) / ui          -- in UIParent units
-            ns.SetScale(startScale * (1 + deltaPx / (W * startScale)), true)
-        end)
-    end)
-    grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
-    tooltip(grip, { "Resize", "Drag to make the window bigger or smaller." })
+    addSizeControls(frame, close, "scale", W, "Window")
 
     -- Row 1: recruiting toggle + dungeon picker
     frame.recruit = button(frame, "", 130, 24)
@@ -608,10 +694,9 @@ local function build()
     frame.more = label(frame, "GameFontDisableSmall")
     frame.more:SetPoint("LEFT", frame.count, "RIGHT", 12, 0)
 
-    local opts = buildOptions(frame)
     local optBtn = button(frame, "Options", 70, 22)
     optBtn:SetPoint("BOTTOMRIGHT", -12, 10)
-    optBtn:SetScript("OnClick", function() opts:SetShown(not opts:IsShown()) end)
+    optBtn:SetScript("OnClick", function() ns.ToggleOptions() end)
     local clear = button(frame, "Clear", 60, 22)
     clear:SetPoint("RIGHT", optBtn, "LEFT", -4, 0)
     clear:SetScript("OnClick", function() ns.ClearAll() end)
@@ -628,23 +713,7 @@ local function build()
     end)
 end
 
--- Scale the window, keeping its top-left corner where it is on screen.
-local MIN_SCALE, MAX_SCALE = 0.6, 1.8
-function ns.SetScale(s, quiet)
-    s = tonumber(s)
-    if not s then return end
-    s = math.max(MIN_SCALE, math.min(MAX_SCALE, math.floor(s * 100 + 0.5) / 100))
-    ns.db.scale = s
-    if not frame then return end
-    local old = frame:GetScale() or 1
-    local left, top = frame:GetLeft(), frame:GetTop()
-    frame:SetScale(s)
-    if left and top then
-        frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / s, top * old / s)
-    end
-    if not quiet then ns.Print(("Window size %d%%."):format(s * 100)) end
-end
+function ns.SetScale(s, quiet) applyScale(frame, "scale", s, quiet, "Window") end
 
 function ns.Show()
     if not frame then

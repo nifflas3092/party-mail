@@ -116,6 +116,8 @@ end
 SlashCmdList.PARTYMAIL("scale 1.3"); check(ns.db.scale == 1.3 and PartyMailFrame:GetScale() == 1.3, "scale command")
 SlashCmdList.PARTYMAIL("scale 500"); check(ns.db.scale == 1.8, "scale clamps high")
 ns.SetScale(0.1); check(ns.db.scale == 0.6, "scale clamps low")
+ns.ToggleOptions(); check(PartyMailOptionsFrame and PartyMailOptionsFrame:IsShown(), "options window opens")
+ns.ToggleOptions(); check(not PartyMailOptionsFrame:IsShown(), "options window closes")
 -- expiry
 advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
 print(("\n%d passed, %d failed"):format(passes, fails))
