@@ -22,6 +22,12 @@ local function mock(name)
       if k == "GetCenter" then return 100, 100 end
       if k == "GetEffectiveScale" then return 1 end
       if k == "GetFrameLevel" then return 1 end
+      if k == "SetMinMaxValues" then rawset(self,"_min",(...)); rawset(self,"_max",select(2,...)); return end
+      if k == "GetMinMaxValues" then return rawget(self,"_min") or 0, rawget(self,"_max") or 0 end
+      if k == "SetValue" then rawset(self,"_val",(...)); return end
+      if k == "GetValue" then return rawget(self,"_val") or 0 end
+      if k == "SetHeight" then rawset(self,"_h",(...)); return end
+      if k == "GetHeight" then return rawget(self,"_h") or 100 end
       if k == "GetLeft" then return 100 end
       if k == "GetTop" then return 700 end
       if k == "GetRight" then return 740 end
@@ -44,7 +50,7 @@ function CreateFrame(kind, name, parent, template)
   if name then _G[name] = f; frames[name] = f end
   return f
 end
-UIParent = mock("UIParent"); Minimap = mock("Minimap"); GameTooltip = mock("GameTooltip")
+UIParent = mock("UIParent"); rawset(UIParent, "_h", 700); Minimap = mock("Minimap"); GameTooltip = mock("GameTooltip")
 DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) print("[chat] " .. m) end }
 UISpecialFrames = {}
 SlashCmdList = {}

@@ -107,6 +107,7 @@ ns.DEFAULTS = {
     autoStop = true,       -- stop recruiting when the group is full
     ignoreFriends = true,  -- friends and guildmates are never applicants
     smartFilter = false,   -- only collect whispers that look like LFG replies
+    generalOpen = true,
     advancedOpen = false,
     inviteReply = false,   -- clicking Invite also sends quick reply #1
     myRole = "AUTO",       -- how to count yourself when auto-filling needs

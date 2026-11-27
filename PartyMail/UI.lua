@@ -385,6 +385,7 @@ local function applyScale(f, dbKey, s, quiet, what)
         f:ClearAllPoints()
         f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / s, top * old / s)
     end
+    if f.layout then f.layout() end
     if not quiet then ns.Print(("%s size %d%%."):format(what or "Window", s * 100)) end
 end
 
@@ -432,7 +433,7 @@ local function checkbox(parent, text, get, set, y)
     cb:SetPoint("TOPLEFT", 24, y)
     local fs = label(cb, "GameFontHighlight", text)
     fs:SetPoint("LEFT", cb, "RIGHT", 6, 1)
-    fs:SetWidth(OW - 90)
+    fs:SetWidth(OW - 110)
     fs:SetJustifyH("LEFT")
     cb:SetScript("OnShow", function(self) self:SetChecked(get()) end)
     cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false); refresh() end)
@@ -483,10 +484,69 @@ local function buildOptions()
     close:SetPoint("TOPRIGHT", -2, -2)
     addSizeControls(o, close, "optScale", OW, "Options window")
 
+    -- Everything below the title scrolls when the window can't fit on screen.
+    local TOP, CW = 52, OW - 28
+    local scroll = CreateFrame("ScrollFrame", nil, o)
+    scroll:SetPoint("TOPLEFT", 0, -TOP)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 10)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(CW, 10)
+    scroll:SetScrollChild(content)
+
+    local bar = CreateFrame("Slider", nil, o)
+    bar:SetPoint("TOPRIGHT", -10, -(TOP + 4))
+    bar:SetPoint("BOTTOMRIGHT", -10, 14)
+    bar:SetWidth(12)
+    bar:SetOrientation("VERTICAL")
+    bar:SetMinMaxValues(0, 0)
+    bar:SetValueStep(1)
+    bar:SetValue(0)
+    bar:EnableMouse(true)
+    local track = bar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(1, 1, 1, 0.08)
+    local thumb = bar:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(0.55, 0.72, 0.9, 0.9)
+    thumb:SetSize(12, 48)
+    bar:SetThumbTexture(thumb)
+    bar:SetScript("OnValueChanged", function(_, v) scroll:SetVerticalScroll(v) end)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(_, delta)
+        local lo, hi = bar:GetMinMaxValues()
+        bar:SetValue(math.max(lo, math.min(hi, bar:GetValue() - delta * 50)))
+    end)
+
+    -- Collapsible section header: +/- icon, title, hint, underline.
+    local function collapsible(text)
+        local h = CreateFrame("Button", nil, content)
+        h:SetSize(CW - 40, 30)
+        h.icon = h:CreateTexture(nil, "ARTWORK")
+        h.icon:SetSize(16, 16)
+        h.icon:SetPoint("LEFT", 0, 0)
+        h.text = label(h, "GameFontNormalLarge", text)
+        h.text:SetPoint("LEFT", h.icon, "RIGHT", 8, 0)
+        h.hint = label(h, "GameFontDisable", "")
+        h.hint:SetPoint("LEFT", h.text, "RIGHT", 12, 0)
+        local hl = h:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.05)
+        local line = h:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(0.35, 0.45, 0.55, 0.5)
+        line:SetHeight(1)
+        line:SetPoint("BOTTOMLEFT", 0, -2)
+        line:SetPoint("BOTTOMRIGHT", 0, -2)
+        function h:SetOpen(open, hintOpen, hintClosed)
+            self.icon:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
+            self.hint:SetText(open and hintOpen or hintClosed)
+        end
+        return h
+    end
+
     ---------------------------------------------------------------- General
-    local y = -58
-    section(o, "General", y)
-    y = y - 36
+    local genBtn = collapsible("General")
+    local gen = CreateFrame("Frame", nil, content)
+    gen:SetWidth(CW)
+    local y = -10
     local general = {
         { "Quiet mode: keep applicant whispers out of your chat window while recruiting", "quiet" },
         { "Play a sound when a new applicant whispers", "sound" },
@@ -496,23 +556,23 @@ local function buildOptions()
     }
     for _, g in ipairs(general) do
         local get, set = flag(g[2])
-        checkbox(o, g[1], get, set, y)
+        checkbox(gen, g[1], get, set, y)
         y = y - 34
     end
-    checkbox(o, "Show the minimap button",
+    checkbox(gen, "Show the minimap button",
         function() return not db().minimap.hide end,
         function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, y)
     y = y - 34
     do
         local get, set = flag("inviteReply")
-        checkbox(o, "Clicking Invite also sends your first quick reply (\"Inviting you now!\")", get, set, y)
+        checkbox(gen, "Clicking Invite also sends your first quick reply (\"Inviting you now!\")", get, set, y)
     end
     y = y - 40
-    local meL = label(o, "GameFontHighlight", "When auto-filling the roles you need, count me as:")
+    local meL = label(gen, "GameFontHighlight", "When auto-filling the roles you need, count me as:")
     meL:SetPoint("TOPLEFT", 30, y)
     local ROLE_CYCLE = { "AUTO", "TANK", "HEALER", "DAMAGER" }
     local ROLE_NAME = { AUTO = "Auto (from my class)", TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
-    local me = button(o, "", 170, 24)
+    local me = button(gen, "", 170, 24)
     me:SetPoint("LEFT", meL, "RIGHT", 10, 0)
     me:SetScript("OnShow", function(self) self:SetText(ROLE_NAME[db().myRole or "AUTO"]) end)
     me:SetScript("OnClick", function(self)
@@ -523,32 +583,13 @@ local function buildOptions()
         self:SetText(ROLE_NAME[db().myRole])
     end)
     tooltip(me, { "Your role", "Used by the Auto button next to Need. Click to change." })
-    y = y - 50
+    y = y - 34
+    gen:SetHeight(-y)
 
     ---------------------------------------------------------------- Advanced (collapsible)
-    local advBtn = CreateFrame("Button", nil, o)
-    advBtn:SetPoint("TOPLEFT", 20, y + 4)
-    advBtn:SetSize(OW - 40, 28)
-    advBtn.icon = advBtn:CreateTexture(nil, "ARTWORK")
-    advBtn.icon:SetSize(16, 16)
-    advBtn.icon:SetPoint("LEFT", 0, 0)
-    advBtn.text = label(advBtn, "GameFontNormalLarge", "Advanced")
-    advBtn.text:SetPoint("LEFT", advBtn.icon, "RIGHT", 8, 0)
-    advBtn.hint = label(advBtn, "GameFontDisable", "")
-    advBtn.hint:SetPoint("LEFT", advBtn.text, "RIGHT", 12, 0)
-    local hl = advBtn:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.05)
-    local advLine = o:CreateTexture(nil, "ARTWORK")
-    advLine:SetColorTexture(0.35, 0.45, 0.55, 0.5)
-    advLine:SetHeight(1)
-    advLine:SetPoint("TOPLEFT", 20, y - 22)
-    advLine:SetPoint("TOPRIGHT", -20, y - 22)
-
-    local advTop = y - 30
-    local adv = CreateFrame("Frame", nil, o)
-    adv:SetPoint("TOPLEFT", 0, advTop)
-    adv:SetWidth(OW)
+    local advBtn = collapsible("Advanced")
+    local adv = CreateFrame("Frame", nil, content)
+    adv:SetWidth(CW)
 
     local ay = -10
     section(adv, "Who counts as an applicant", ay)
@@ -616,7 +657,7 @@ local function buildOptions()
     for i = 1, 4 do
         local n = label(adv, "GameFontNormal", i .. ".")
         n:SetPoint("TOPLEFT", 28, ay - 4)
-        local e = editbox(adv, OW - 90, false)
+        local e = editbox(adv, OW - 110, false)
         e:SetMaxLetters(200)
         e:SetPoint("TOPLEFT", 52, ay)
         e:SetScript("OnShow", function(self) self:SetText(db().templates[i] or "") end)
@@ -629,7 +670,7 @@ local function buildOptions()
     ay = ay - 36
     local nl = label(adv, "GameFontHighlight", "Extra text added to the end of your post (optional):")
     nl:SetPoint("TOPLEFT", 28, ay)
-    local note = editbox(adv, OW - 66, false)
+    local note = editbox(adv, OW - 90, false)
     note:SetMaxLetters(80)
     note:SetPoint("TOPLEFT", 32, ay - 22)
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
@@ -661,12 +702,42 @@ local function buildOptions()
     adv:SetHeight(-ay)
 
     local function layout()
-        local open = db().advancedOpen and true or false
-        adv:SetShown(open)
-        advBtn.icon:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
-        advBtn.hint:SetText(open and "click to hide" or "filters, XP rule, quick replies, LFG post, reset")
-        o:SetHeight(-advTop + (open and adv:GetHeight() or 0) + 16)
+        local gOpen = db().generalOpen ~= false
+        local aOpen = db().advancedOpen and true or false
+        local y = -6
+        genBtn:ClearAllPoints()
+        genBtn:SetPoint("TOPLEFT", 20, y)
+        genBtn:SetOpen(gOpen, "click to hide", "sounds, alerts, invite reply, your role")
+        y = y - 36
+        gen:ClearAllPoints()
+        gen:SetPoint("TOPLEFT", 0, y)
+        gen:SetShown(gOpen)
+        if gOpen then y = y - gen:GetHeight() end
+        y = y - 14
+        advBtn:ClearAllPoints()
+        advBtn:SetPoint("TOPLEFT", 20, y)
+        advBtn:SetOpen(aOpen, "click to hide", "filters, early leavers, XP rule, quick replies, reset")
+        y = y - 36
+        adv:ClearAllPoints()
+        adv:SetPoint("TOPLEFT", 0, y)
+        adv:SetShown(aOpen)
+        if aOpen then y = y - adv:GetHeight() end
+        local contentH = -y + 12
+        content:SetHeight(contentH)
+
+        -- Never taller than the screen; scroll the rest.
+        local scale = o:GetScale() or 1
+        local screenH = (UIParent:GetHeight() or 768) - 40
+        local h = math.min(TOP + contentH + 12, screenH / scale)
+        o:SetHeight(h)
+        local range = math.max(0, math.floor(contentH - (h - TOP - 12)))
+        bar:SetMinMaxValues(0, range)
+        bar:SetShown(range > 0)
+        if bar:GetValue() > range then bar:SetValue(range) end
+        scroll:SetVerticalScroll(math.min(bar:GetValue(), range))
     end
+    o.layout = layout
+    genBtn:SetScript("OnClick", function() db().generalOpen = not (db().generalOpen ~= false); layout() end)
     advBtn:SetScript("OnClick", function() db().advancedOpen = not db().advancedOpen; layout() end)
     o:SetScript("OnShow", layout)
     layout()

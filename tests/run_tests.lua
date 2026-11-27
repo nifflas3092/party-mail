@@ -159,6 +159,11 @@ C_PartyInfo.UninviteUnit("Kick Me"); party.party1 = nil; fire("GROUP_ROSTER_UPDA
 check(ns.LeaverInfo("Kick Me") == nil, "kicked player not a leaver")
 ns.ClearLeavers(); check(ns.LeaverInfo("Heal Buddy") == nil, "clear leavers")
 party.party2 = nil
+-- options scroll: open everything on a short screen
+ns.db.generalOpen = true; ns.db.advancedOpen = true; PartyMailOptionsFrame.layout()
+check(PartyMailOptionsFrame:GetHeight() <= 660, "options capped to screen: " .. PartyMailOptionsFrame:GetHeight())
+ns.db.generalOpen = false; ns.db.advancedOpen = false; PartyMailOptionsFrame.layout()
+check(PartyMailOptionsFrame:GetHeight() < 200, "both collapsed is small: " .. PartyMailOptionsFrame:GetHeight())
 -- expiry
 advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
 print(("\n%d passed, %d failed"):format(passes, fails))
