@@ -25,9 +25,16 @@ local popup -- shared popup menu
 -- Widget helpers
 ------------------------------------------------------------------------
 local function backdrop(f, r, g, b, a)
+    -- Solid fill so nothing behind the window shows through its text.
+    if not f.solidBg then
+        f.solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
+        f.solidBg:SetPoint("TOPLEFT", 3, -3)
+        f.solidBg:SetPoint("BOTTOMRIGHT", -3, 3)
+    end
+    f.solidBg:SetColorTexture(r or 0.05, g or 0.06, b or 0.08, 1)
     if f.SetBackdrop then
         f:SetBackdrop(BACKDROP)
-        f:SetBackdropColor(r or 0.05, g or 0.06, b or 0.08, a or 0.96)
+        f:SetBackdropColor(r or 0.05, g or 0.06, b or 0.08, 1)
         f:SetBackdropBorderColor(0.35, 0.45, 0.55, 1)
     end
 end
@@ -482,7 +489,7 @@ local function buildOptions()
         function() return not db().minimap.hide end,
         function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, y)
 
-    y = y - 50
+    y = y - 56
     section(o, "Dungeon XP rule", y)
     y = y - 38
     local gapL = label(o, "GameFontHighlight", "No XP for the group when someone is more than")
@@ -498,7 +505,7 @@ local function buildOptions()
     local gapHint = label(o, "GameFontDisable", "Blizzard has changed this rule before - if it changes again, update the number here.")
     gapHint:SetPoint("TOPLEFT", 28, y - 24)
 
-    y = y - 58
+    y = y - 62
     local expL = label(o, "GameFontHighlight", "Forget applicants after")
     expL:SetPoint("TOPLEFT", 28, y)
     local exp = editbox(o, 36, true)
@@ -510,11 +517,12 @@ local function buildOptions()
         local v = tonumber(self:GetText()); if user and v and v > 0 then db().expireMin = v end
     end)
 
-    y = y - 46
+    y = y - 56
     section(o, "Quick replies", y)
-    local hint = label(o, "GameFontDisable", "{role} = a role you still need     {dungeon} = your dungeon")
-    hint:SetPoint("TOPLEFT", 200, y - 4)
-    y = y - 36
+    y = y - 34
+    local hint = label(o, "GameFontDisable", "{role} = a role you still need      {dungeon} = your dungeon")
+    hint:SetPoint("TOPLEFT", 28, y)
+    y = y - 26
     for i = 1, 4 do
         local n = label(o, "GameFontNormal", i .. ".")
         n:SetPoint("TOPLEFT", 28, y - 4)
@@ -526,7 +534,7 @@ local function buildOptions()
         y = y - 32
     end
 
-    y = y - 18
+    y = y - 28
     section(o, "LFG post", y)
     y = y - 36
     local nl = label(o, "GameFontHighlight", "Extra text added to the end of your post (optional):")
@@ -537,8 +545,13 @@ local function buildOptions()
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
     note:SetScript("OnTextChanged", function(self, user) if user then db().note = self:GetText(); refresh() end end)
 
+    -- Footer sits under the last setting, and the window grows to fit everything.
+    y = y - 22 - 24 - 28
     local by = label(o, "GameFontDisable", "Party Mail by Khabana Games - never auto-invites or auto-replies. Every action is your click.")
-    by:SetPoint("BOTTOMLEFT", 20, 14)
+    by:SetPoint("TOPLEFT", 20, y)
+    by:SetWidth(OW - 60)
+    by:SetJustifyH("LEFT")
+    o:SetHeight(-y + 40)
     return o
 end
 
