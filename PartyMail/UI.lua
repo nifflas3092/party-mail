@@ -289,7 +289,7 @@ local function updateRow(row, app)
     if app.level then
         local fit = ns.LevelFit(app.level, lo, hi)
         local col = fit == "fit" and "|cff40ff60" or fit == "low" and "|cffff9030" or "|cffffd040"
-        local txt = col .. app.level .. (app.levelSource == "game" and "" or "?") .. "|r"
+        local txt = col .. app.level .. "|r"
         local xp = ns.XPStatus(app.level, lo, hi, ns.db.xpGap)
         if xp == "none" then txt = txt .. " |cffff4040noXP|r" elseif xp == "partial" then txt = txt .. " |cffffb030XP-|r" end
         row.level:SetText(txt)
@@ -357,6 +357,21 @@ local function refresh()
     local n = #ns.order
     offset = math.max(0, math.min(offset, n - ROWS))
     for i = 1, ROWS do updateRow(rows[i], ns.order[i + offset]) end
+    -- scroll indicator: thin bar + arrows, only when there's more than fits
+    local sb = frame.scrollInd
+    if sb then
+        local extra = n - ROWS
+        sb:SetShown(extra > 0)
+        if extra > 0 then
+            local trackH = ROWS * ROW_H - 32 -- arrows (12 + 12) plus gaps
+            local thumbH = math.max(14, trackH * ROWS / n)
+            sb.thumb:SetHeight(thumbH)
+            sb.thumb:ClearAllPoints()
+            sb.thumb:SetPoint("TOP", sb.track, "TOP", 0, -((trackH - thumbH) * offset / extra))
+            sb.up:SetAlpha(offset > 0 and 1 or 0.25)
+            sb.down:SetAlpha(offset < extra and 1 or 0.25)
+        end
+    end
     frame.empty:SetShown(n == 0)
     frame.empty:SetText(db.recruiting
         and "Waiting for whispers... they'll appear here, best match on top."
@@ -913,6 +928,35 @@ local function build()
     list:EnableMouseWheel(true)
     list:SetScript("OnMouseWheel", function(_, delta) offset = offset - delta; refresh() end)
     for i = 1, ROWS do rows[i] = makeRow(list, i) end
+
+    -- Scroll indicator on the right edge of the list (shown only when needed)
+    local sb = CreateFrame("Frame", nil, list)
+    sb:SetPoint("TOPRIGHT", list, "TOPRIGHT", -4, 0)
+    sb:SetSize(8, ROWS * ROW_H)
+    local function arrow(dir)
+        local b = CreateFrame("Button", nil, sb)
+        b:SetSize(12, 12)
+        b.tex = b:CreateTexture(nil, "ARTWORK")
+        b.tex:SetAllPoints()
+        b.tex:SetTexture(dir == "up" and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up")
+        b:SetScript("OnClick", function() offset = offset + (dir == "up" and -1 or 1); refresh() end)
+        tooltip(b, { dir == "up" and "Scroll up" or "Scroll down", "Or use your mouse wheel over the list." })
+        return b
+    end
+    sb.up = arrow("up")
+    sb.up:SetPoint("TOP", sb, "TOP", 0, 2)
+    sb.down = arrow("down")
+    sb.down:SetPoint("BOTTOM", sb, "BOTTOM", 0, -2)
+    sb.track = sb:CreateTexture(nil, "BACKGROUND")
+    sb.track:SetColorTexture(1, 1, 1, 0.08)
+    sb.track:SetWidth(4)
+    sb.track:SetPoint("TOP", sb.up, "BOTTOM", 0, -2)
+    sb.track:SetPoint("BOTTOM", sb.down, "TOP", 0, 2)
+    sb.thumb = sb:CreateTexture(nil, "ARTWORK")
+    sb.thumb:SetColorTexture(0.55, 0.72, 0.9, 0.9)
+    sb.thumb:SetWidth(4)
+    sb:Hide()
+    frame.scrollInd = sb
     frame.empty = label(list, "GameFontDisable")
     frame.empty:SetPoint("CENTER", 0, 20)
     frame.empty:SetWidth(W - 80)
