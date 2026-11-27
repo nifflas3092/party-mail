@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="PARTYMAIL_TOGGLE" header="PARTYMAIL" category="ADDONS">
+		PartyMail_Toggle()
+	</Binding>
+</Bindings>

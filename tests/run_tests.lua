@@ -178,6 +178,13 @@ ns.SendReply(tj, "   "); check(#sent == before + 1, "empty reply not sent")
 ns.SetTab("trade"); ns.Show(); check(ns.Unread("trade") == 0, "viewing a tab marks the open conversation read")
 ns.SetTab("all")
 check(ns.IsTrade("can you make me a bracer?") and ns.IsTrade("50g?") and not ns.IsTrade("hello friend"), "trade detection")
+-- key binding + floating button
+ns.SetToggleKey("P"); check(bindings.P == "PARTYMAIL_TOGGLE" and ns.GetToggleKey() == "P" and savedBindings, "P bound to Party Mail")
+ns.SetToggleKey("SHIFT-M"); check(bindings.P == nil and bindings["SHIFT-M"] == "PARTYMAIL_TOGGLE", "rebinding clears the old key")
+ns.SetToggleKey(nil); check(ns.GetToggleKey() == nil, "binding cleared")
+check(type(PartyMail_Toggle) == "function" and BINDING_NAME_PARTYMAIL_TOGGLE ~= nil, "binding globals exist")
+SlashCmdList.PARTYMAIL("button"); check(ns.db.floatButton == true and PartyMailFloatButton and PartyMailFloatButton:IsShown(), "floating button on")
+SlashCmdList.PARTYMAIL("button"); check(not PartyMailFloatButton:IsShown(), "floating button off")
 -- expiry
 fire("CHAT_MSG_WHISPER", "hey whats up", "Old Pal", "", "", "", "", 0, 0, "", 0, 99, "Player-1-OP"); advance(60 * 30); ns.Resort(); check(#ns.List("group") == 0, "LFG applicants expire after silence"); check(#ns.order > 0, "social conversations stay")
 print(("\n%d passed, %d failed"):format(passes, fails))

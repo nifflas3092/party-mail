@@ -96,3 +96,15 @@ function UnitClass(u) if u == "player" then return "Warrior", "WARRIOR" end retu
 function UnitGroupRolesAssigned() return "NONE" end
 function IsInGroup() local n=0 for _ in pairs(party) do n=n+1 end return n>0 end
 function time() return 123456 end
+
+bindings = { P = "TOGGLEPETBOOK" }
+function GetBindingKey(action) local out = {} for k, a in pairs(bindings) do if a == action then out[#out+1] = k end end return unpack(out) end
+function GetBindingAction(key) return bindings[key] or "" end
+function SetBinding(key, action) bindings[key] = action end
+function SaveBindings() savedBindings = true end
+function GetCurrentBindingSet() return 1 end
+function InCombatLockdown() return false end
+function IsAltKeyDown() return false end
+function IsControlKeyDown() return false end
+function IsShiftKeyDown() return shiftDown or false end
+BINDING_NAME_TOGGLEPETBOOK = "Pet Journal"

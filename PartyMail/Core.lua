@@ -833,6 +833,38 @@ PartyMail:SetScript("OnEvent", function(self, event, ...)
 end)
 
 ------------------------------------------------------------------------
+-- Key binding (shows in Key Bindings > AddOns > Party Mail; see Bindings.xml)
+------------------------------------------------------------------------
+BINDING_HEADER_PARTYMAIL = "Party Mail"
+BINDING_NAME_PARTYMAIL_TOGGLE = "Open / close Party Mail"
+function PartyMail_Toggle() if ns.Toggle then ns.Toggle() end end
+
+function ns.GetToggleKey()
+    return GetBindingKey and GetBindingKey("PARTYMAIL_TOGGLE") or nil
+end
+
+function ns.SetToggleKey(key)
+    if not SetBinding then return end
+    if InCombatLockdown and InCombatLockdown() then ns.Print("You can't change key bindings in combat.") return end
+    -- clear any keys already bound to Party Mail
+    local old = { GetBindingKey("PARTYMAIL_TOGGLE") }
+    for _, k in ipairs(old) do SetBinding(k) end
+    if key then
+        local prev = GetBindingAction and GetBindingAction(key)
+        SetBinding(key, "PARTYMAIL_TOGGLE")
+        if prev and prev ~= "" and prev ~= "PARTYMAIL_TOGGLE" then
+            local name = (_G["BINDING_NAME_" .. prev]) or prev
+            ns.Print(("%s now opens Party Mail (it used to do: %s). Change it back in Key Bindings if you need to."):format(key, name))
+        else
+            ns.Print(("%s now opens and closes Party Mail."):format(key))
+        end
+    else
+        ns.Print("Party Mail key binding cleared.")
+    end
+    if SaveBindings and GetCurrentBindingSet then SaveBindings(GetCurrentBindingSet()) end
+end
+
+------------------------------------------------------------------------
 -- Slash commands
 ------------------------------------------------------------------------
 SLASH_PARTYMAIL1 = "/partymail"
@@ -853,11 +885,14 @@ SlashCmdList.PARTYMAIL = function(arg)
         else
             ns.Print("Usage: /pmail scale 0.8  (0.6 to 1.8, 1 = normal). Or drag the window's bottom-right corner.")
         end
+    elseif arg == "button" then
+        ns.db.floatButton = not ns.db.floatButton
+        if ns.UpdateFloat then ns.UpdateFloat() end
     elseif arg == "minimap" then
         ns.db.minimap.hide = not ns.db.minimap.hide
         if ns.UpdateMinimap then ns.UpdateMinimap() end
     elseif arg == "help" then
-        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | demo 30 - stress test | scale 0.8 - window size | minimap - show/hide button")
+        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | demo 30 - stress test | scale 0.8 - window size | minimap - show/hide minimap button | button - show/hide floating button")
     elseif arg == "" then
         if ns.Toggle then ns.Toggle() end
     else

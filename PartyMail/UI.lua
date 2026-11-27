@@ -708,6 +708,44 @@ local function buildOptions()
         self:SetText(ROLE_NAME[db().myRole])
     end)
     tooltip(me, { "Your role", "Used by the Auto button next to Need. Click to change." })
+    y = y - 40
+    checkbox(gen, "Show a floating Party Mail button on screen (drag it anywhere; click to open or close)",
+        function() return db().floatButton end,
+        function(v) db().floatButton = v; if ns.UpdateFloat then ns.UpdateFloat() end end, y)
+    y = y - 40
+    local keyL = label(gen, "GameFontHighlight", "Key to open and close Party Mail:")
+    keyL:SetPoint("TOPLEFT", 30, y)
+    local keyB = button(gen, "", 150, 24)
+    keyB:SetPoint("LEFT", keyL, "RIGHT", 10, 0)
+    local keyHint = label(gen, "GameFontDisable", "")
+    keyHint:SetPoint("LEFT", keyB, "RIGHT", 10, 0)
+    local function showKey()
+        keyB:SetText(ns.GetToggleKey() or "|cff999999Not set|r")
+        keyHint:SetText("click, then press a key")
+    end
+    keyB:SetScript("OnShow", showKey)
+    keyB:SetScript("OnClick", function(self)
+        if InCombatLockdown and InCombatLockdown() then ns.Print("You can't change key bindings in combat.") return end
+        self.capturing = true
+        self:SetText("|cffffd040Press a key...|r")
+        keyHint:SetText("Esc cancels, Backspace clears")
+        self:EnableKeyboard(true)
+        if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+    end)
+    keyB:SetScript("OnKeyDown", function(self, key)
+        if not self.capturing then return end
+        if key == "LSHIFT" or key == "RSHIFT" or key == "LCTRL" or key == "RCTRL" or key == "LALT" or key == "RALT" then return end
+        self.capturing = nil
+        self:EnableKeyboard(false)
+        if key == "ESCAPE" then showKey() return end
+        if key == "BACKSPACE" or key == "DELETE" then ns.SetToggleKey(nil) showKey() return end
+        local combo = (IsAltKeyDown and IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown and IsControlKeyDown() and "CTRL-" or "")
+            .. (IsShiftKeyDown and IsShiftKeyDown() and "SHIFT-" or "") .. key
+        ns.SetToggleKey(combo)
+        showKey()
+    end)
+    tooltip(keyB, { "Key binding", "Click, then press the key you want (for example P, or SHIFT-M).",
+        "You can also set it in the game's Key Bindings menu under AddOns > Party Mail." })
     y = y - 34
     gen:SetHeight(-y)
 
@@ -1296,7 +1334,64 @@ local function buildMinimap()
     placeMinimap()
 end
 
+------------------------------------------------------------------------
+-- Optional floating button (drag anywhere, click to open/close)
+------------------------------------------------------------------------
+local fb
+local function buildFloat()
+    fb = CreateFrame("Button", "PartyMailFloatButton", UIParent)
+    fb:SetSize(40, 40)
+    fb:SetFrameStrata("MEDIUM")
+    fb:SetMovable(true)
+    fb:SetClampedToScreen(true)
+    fb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    fb:RegisterForDrag("LeftButton")
+    local bg = fb:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    bg:SetColorTexture(0.05, 0.06, 0.08, 0.85)
+    local ic = fb:CreateTexture(nil, "ARTWORK")
+    ic:SetPoint("TOPLEFT", 3, -3)
+    ic:SetPoint("BOTTOMRIGHT", -3, 3)
+    ic:SetTexture("Interface\\Icons\\INV_Letter_15")
+    ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    local hl = fb:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.15)
+    fb.badgeBg = fb:CreateTexture(nil, "OVERLAY")
+    fb.badgeBg:SetSize(18, 14)
+    fb.badgeBg:SetPoint("TOPRIGHT", 4, 4)
+    fb.badgeBg:SetColorTexture(0.25, 0.55, 0.95, 1)
+    fb.badge = fb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fb.badge:SetPoint("CENTER", fb.badgeBg, "CENTER", 0, 0)
+    fb:SetScript("OnClick", function(_, btn)
+        if btn == "RightButton" then ns.SetRecruiting(not ns.db.recruiting) else ns.Toggle() end
+    end)
+    fb:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    fb:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, rel, x, y = self:GetPoint()
+        ns.db.floatPos = { point or "CENTER", rel or "CENTER", x or 0, y or 0 }
+    end)
+    tooltip(fb, function()
+        return { "Party Mail", ("%d unread"):format(ns.unseen or 0),
+            "Left-click: open / close   Right-click: LFG recruiting on/off   Drag: move" }
+    end)
+    local p = ns.db.floatPos
+    fb:ClearAllPoints()
+    if p then fb:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else fb:SetPoint("CENTER", UIParent, "CENTER", 0, -200) end
+end
+
+function ns.UpdateFloat()
+    if ns.db.floatButton and not fb then buildFloat() end
+    if not fb then return end
+    fb:SetShown(ns.db.floatButton and true or false)
+    local u = ns.unseen or 0
+    fb.badge:SetText(u > 0 and tostring(u) or "")
+    fb.badgeBg:SetShown(u > 0)
+end
+
 function ns.UpdateMinimap()
+    if ns.UpdateFloat then ns.UpdateFloat() end
     if not mm then return end
     mm:SetShown(not ns.db.minimap.hide)
     mm.badge:SetText(ns.unseen > 0 and ("|cff8fd3ff" .. ns.unseen .. "|r") or "")
