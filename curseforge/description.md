@@ -25,6 +25,8 @@ Want a preview first? Type **`/lfgi demo`** for sample applicants.
 **Commands:** `/lfgi` open · `/lfgi on` / `off` · `/lfgi clear` · `/lfgi demo` · `/lfgi minimap`
 
 ### From Khabana Games
-Also by me: **Forever Translate**, a chat translator for World of Warcraft: Forever. If LFG Inbox saves your group-forming sanity, you can support future add-ons at: *[your Ko-fi / Patreon link]*
+LFG Inbox is made by **Khabana Games**. Also by Khabana Games: **[Forever Translate](https://www.curseforge.com/wow/addons/forever-translate)**, a chat translator for World of Warcraft: Forever.
+
+Source code (MIT): [github.com/nifflas3092/lfg-inbox](https://github.com/nifflas3092/lfg-inbox)
 
 Found a bug or a whisper it misread? Leave a comment with the exact message and I'll teach it.
