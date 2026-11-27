@@ -11,6 +11,9 @@ Party Mail catches every whisper while you're recruiting and turns it into a cle
 - 🔄 **Tracks your group.** When an applicant joins, their role is ticked off. When the group is full, recruiting turns itself off.
 - 📣 **LFG post builder.** Builds "LF2M Healer, DPS for Shadowfang Keep (lvl 18-28)" from your needs and posts it to your LFG channel in one click.
 - 🤫 **Quiet mode** keeps applicant whispers out of your chat window so you can still talk to your friends.
+- 🔕 **Smart filters.** Friends and guildmates are never treated as applicants, and an optional filter only collects whispers that look like replies ("inv", "+", a class, role or level).
+- 🔔 **Taskbar flash** when someone whispers, so you don't miss a healer while tabbed out.
+- 🔍 **Resizable windows** and a simple Options menu, with an Advanced section for the extras.
 
 ### Plays by the rules
 Party Mail **never auto-invites, auto-replies or auto-posts.** Every invite and every message is your own click, in line with Blizzard's add-on rules for Forever.

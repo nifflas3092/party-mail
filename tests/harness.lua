@@ -53,7 +53,7 @@ CLASS_ICON_TCOORDS = { WARRIOR = {0,0.25,0,0.25} }
 SOUNDKIT = { TELL_MESSAGE = 3081 }
 function PlaySound() end
 function GetCursorPosition() return 0, 0 end
-C_Timer = { NewTicker = function() return { Cancel = function() end } end }
+C_Timer = { NewTicker = function() return { Cancel = function() end } end, After = function() end }
 -- unit / group
 party = {}  -- unit -> {guid=,level=,name=}
 function UnitExists(u) return u == "player" or party[u] ~= nil end

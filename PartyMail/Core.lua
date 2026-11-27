@@ -100,6 +100,36 @@ function ns.ParseMessage(msg)
     return out
 end
 
+-- Does a whisper look like a reply to an LFG post? (used by the optional filter)
+local REPLY_WORDS = { inv = true, invite = true, invi = true, ["join"] = true, joining = true, spot = true,
+    room = true, me = true, pls = true, plz = true, please = true, lf = true, lfg = true, interested = true,
+    ready = true, x = true }
+function ns.LooksLikeApplicant(msg)
+    if type(msg) ~= "string" then return true end
+    local t = msg:lower():match("^%s*(.-)%s*$")
+    if t == "+" or t == "++" or t == "1" or t == "x" then return true end
+    local p = ns.ParseMessage(t)
+    if next(p.roles) or p.class or p.level then return true end
+    for tok in t:gmatch("[^%s%p]+") do if REPLY_WORDS[tok] then return true end end
+    return false
+end
+
+function ns.ApplyDefaults(db)
+    copyDefaults(ns.DEFAULTS, db)
+    if type(db.templates) ~= "table" or #db.templates == 0 then
+        db.templates = {}
+        for i, t in ipairs(ns.DEFAULT_TEMPLATES) do db.templates[i] = t end
+    end
+    db.recruiting = false -- always start a session idle
+end
+
+function ns.ResetSettings()
+    wipe(PartyMailDB)
+    ns.ApplyDefaults(PartyMailDB)
+    ns.Resort()
+    if ReloadUI then ReloadUI() end
+end
+
 ------------------------------------------------------------------------
 -- Dungeon / XP rule
 ------------------------------------------------------------------------
@@ -283,6 +313,7 @@ function ns.AddWhisper(sender, msg, guid)
 
     if isNew then
         local needed = app.role and (ns.db.need[app.role] or 0) > 0
+        if ns.db.flash and FlashClientIcon then FlashClientIcon() end
         if ns.db.sound and PlaySound then
             PlaySound((SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081)
         end
@@ -438,7 +469,7 @@ local function onRoster()
     if changed then
         local remaining = 0
         for _, r in ipairs(ns.ROLES) do remaining = remaining + (ns.db.need[r] or 0) end
-        if remaining == 0 and ns.db.recruiting then
+        if remaining == 0 and ns.db.recruiting and ns.db.autoStop ~= false then
             ns.SetRecruiting(false)
             ns.Print("Group full - recruiting turned off. Have a good run!")
         end
@@ -553,12 +584,7 @@ PartyMail:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= ADDON then return end
         PartyMailDB = PartyMailDB or {}
-        copyDefaults(ns.DEFAULTS, PartyMailDB)
-        if type(PartyMailDB.templates) ~= "table" or #PartyMailDB.templates == 0 then
-            PartyMailDB.templates = {}
-            for i, t in ipairs(ns.DEFAULT_TEMPLATES) do PartyMailDB.templates[i] = t end
-        end
-        PartyMailDB.recruiting = false -- always start a session idle
+        ns.ApplyDefaults(PartyMailDB)
         ns.db = PartyMailDB
         self:UnregisterEvent("ADDON_LOADED")
         self:RegisterEvent("CHAT_MSG_WHISPER")
@@ -574,7 +600,13 @@ PartyMail:SetScript("OnEvent", function(self, event, ...)
         local msg, sender, _, _, _, flags, _, _, _, _, _, guid = ...
         if isSecret(sender) or not sender then return end
         if flags == "GM" or flags == "DEV" then return end
-        if guid and not isSecret(guid) and groupGUIDs()[guid] then return end
+        if guid and not isSecret(guid) then
+            if groupGUIDs()[guid] then return end
+            if ns.db.ignoreFriends and ((C_FriendList and C_FriendList.IsFriend and C_FriendList.IsFriend(guid))
+                or (IsGuildMember and IsGuildMember(guid))) then return end
+        end
+        if ns.db.smartFilter and not ns.applicants[keyFor(sender)] and not isSecret(msg)
+            and not ns.LooksLikeApplicant(msg) then return end
         ns.AddWhisper(sender, msg, guid)
     elseif event == "GROUP_ROSTER_UPDATE" then
         onRoster()

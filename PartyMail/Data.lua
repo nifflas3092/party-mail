@@ -103,4 +103,9 @@ ns.DEFAULTS = {
     note = "",
     scale = 1,
     optScale = 1,
+    flash = true,          -- flash the taskbar icon on a new applicant
+    autoStop = true,       -- stop recruiting when the group is full
+    ignoreFriends = true,  -- friends and guildmates are never applicants
+    smartFilter = false,   -- only collect whispers that look like LFG replies
+    advancedOpen = false,
 }

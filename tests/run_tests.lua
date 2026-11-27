@@ -118,6 +118,20 @@ SlashCmdList.PARTYMAIL("scale 500"); check(ns.db.scale == 1.8, "scale clamps hig
 ns.SetScale(0.1); check(ns.db.scale == 0.6, "scale clamps low")
 ns.ToggleOptions(); check(PartyMailOptionsFrame and PartyMailOptionsFrame:IsShown(), "options window opens")
 ns.ToggleOptions(); check(not PartyMailOptionsFrame:IsShown(), "options window closes")
+-- new filters
+check(ns.LooksLikeApplicant("inv pls") and ns.LooksLikeApplicant("+") and ns.LooksLikeApplicant("holy pala 21"), "looks like applicant")
+check(not ns.LooksLikeApplicant("hey are you coming to the guild event tonight?"), "chatter is not an applicant")
+ns.db.smartFilter = true; ns.db.recruiting = true
+fire("CHAT_MSG_WHISPER", "hey wanna trade some cloth", "Chatty Person", "", "", "", "", 0, 0, "", 0, 20, "Player-1-Q")
+check(ns.applicants["chatty person"] == nil, "smart filter drops chatter")
+fire("CHAT_MSG_WHISPER", "+", "Plus Person", "", "", "", "", 0, 0, "", 0, 21, "Player-1-P")
+check(ns.applicants["plus person"] ~= nil, "smart filter keeps +")
+ns.db.smartFilter = false
+C_FriendList.IsFriend = function(g) return g == "Player-1-F" end
+fire("CHAT_MSG_WHISPER", "inv", "My Friend", "", "", "", "", 0, 0, "", 0, 22, "Player-1-F")
+check(ns.applicants["my friend"] == nil, "friends ignored")
+ns.ToggleOptions(); ns.db.advancedOpen = true; PartyMailOptionsFrame:Hide(); PartyMailOptionsFrame:Show()
+ns.ResetWindows(); check(ns.db.scale == 1 and ns.db.optScale == 1, "reset windows")
 -- expiry
 advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
 print(("\n%d passed, %d failed"):format(passes, fails))

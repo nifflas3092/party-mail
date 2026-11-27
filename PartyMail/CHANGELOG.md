@@ -8,4 +8,5 @@
 - One-click invite, quick-reply templates, /who level lookup, and automatic tracking of the roles you still need.
 - LFG post builder (one click = one post, 30s cooldown).
 - Resizable main and options windows (drag the corner, A- / A+, or `/pmail scale 0.8`).
-- Quiet mode, minimap button with new-applicant badge, and `/pmail demo` sample data.
+- Simple General options plus an Advanced section: ignore friends and guildmates, only collect whispers that look like replies, editable XP rule and quick replies, and reset buttons.
+- Quiet mode, taskbar flash when someone whispers, minimap button with new-applicant badge, and `/pmail demo` sample data.

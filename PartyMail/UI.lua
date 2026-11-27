@@ -465,90 +465,173 @@ local function buildOptions()
     o:Hide()
     if UISpecialFrames then table.insert(UISpecialFrames, "PartyMailOptionsFrame") end
     local db = function() return ns.db end
+    local function flag(key) return function() return db()[key] end, function(v) db()[key] = v end end
 
     local title = label(o, "GameFontNormalHuge", "Party Mail Options")
-    if not title:GetFont() then title:SetFontObject("GameFontNormalLarge") end
     title:SetPoint("TOPLEFT", 20, -16)
     local close = CreateFrame("Button", nil, o, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
     addSizeControls(o, close, "optScale", OW, "Options window")
 
+    ---------------------------------------------------------------- General
     local y = -58
     section(o, "General", y)
     y = y - 36
-    checkbox(o, "Quiet mode: keep applicant whispers out of your chat window while recruiting",
-        function() return db().quiet end, function(v) db().quiet = v end, y)
-    y = y - 34
-    checkbox(o, "Play a sound when a new applicant whispers",
-        function() return db().sound end, function(v) db().sound = v end, y)
-    y = y - 34
-    checkbox(o, "Open the inbox when the first applicant whispers",
-        function() return db().autoOpen end, function(v) db().autoOpen = v end, y)
-    y = y - 34
+    local general = {
+        { "Quiet mode: keep applicant whispers out of your chat window while recruiting", "quiet" },
+        { "Play a sound when a new applicant whispers", "sound" },
+        { "Flash the game's taskbar icon when someone whispers (handy when you're tabbed out)", "flash" },
+        { "Open the inbox when the first applicant whispers", "autoOpen" },
+        { "Turn recruiting off automatically when the group is full", "autoStop" },
+    }
+    for _, g in ipairs(general) do
+        local get, set = flag(g[2])
+        checkbox(o, g[1], get, set, y)
+        y = y - 34
+    end
     checkbox(o, "Show the minimap button",
         function() return not db().minimap.hide end,
         function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, y)
+    y = y - 50
 
-    y = y - 56
-    section(o, "Dungeon XP rule", y)
-    y = y - 38
-    local gapL = label(o, "GameFontHighlight", "No XP for the group when someone is more than")
-    gapL:SetPoint("TOPLEFT", 28, y)
-    local gap = editbox(o, 36, true)
+    ---------------------------------------------------------------- Advanced (collapsible)
+    local advBtn = CreateFrame("Button", nil, o)
+    advBtn:SetPoint("TOPLEFT", 20, y + 4)
+    advBtn:SetSize(OW - 40, 28)
+    advBtn.icon = advBtn:CreateTexture(nil, "ARTWORK")
+    advBtn.icon:SetSize(16, 16)
+    advBtn.icon:SetPoint("LEFT", 0, 0)
+    advBtn.text = label(advBtn, "GameFontNormalLarge", "Advanced")
+    advBtn.text:SetPoint("LEFT", advBtn.icon, "RIGHT", 8, 0)
+    advBtn.hint = label(advBtn, "GameFontDisable", "")
+    advBtn.hint:SetPoint("LEFT", advBtn.text, "RIGHT", 12, 0)
+    local hl = advBtn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.05)
+    local advLine = o:CreateTexture(nil, "ARTWORK")
+    advLine:SetColorTexture(0.35, 0.45, 0.55, 0.5)
+    advLine:SetHeight(1)
+    advLine:SetPoint("TOPLEFT", 20, y - 22)
+    advLine:SetPoint("TOPRIGHT", -20, y - 22)
+
+    local advTop = y - 30
+    local adv = CreateFrame("Frame", nil, o)
+    adv:SetPoint("TOPLEFT", 0, advTop)
+    adv:SetWidth(OW)
+
+    local ay = -10
+    section(adv, "Who counts as an applicant", ay)
+    ay = ay - 36
+    do
+        local get, set = flag("ignoreFriends")
+        checkbox(adv, "Ignore whispers from friends and guildmates", get, set, ay)
+        ay = ay - 34
+        get, set = flag("smartFilter")
+        checkbox(adv, "Only collect whispers that look like replies (\"inv\", \"+\", a class, role or level)", get, set, ay)
+        ay = ay - 50
+    end
+
+    section(adv, "Dungeon XP rule", ay)
+    ay = ay - 38
+    local gapL = label(adv, "GameFontHighlight", "No XP for the group when someone is more than")
+    gapL:SetPoint("TOPLEFT", 28, ay)
+    local gap = editbox(adv, 36, true)
     gap:SetPoint("LEFT", gapL, "RIGHT", 10, 0)
-    local gapL2 = label(o, "GameFontHighlight", "levels above an enemy.")
+    local gapL2 = label(adv, "GameFontHighlight", "levels above an enemy.")
     gapL2:SetPoint("LEFT", gap, "RIGHT", 8, 0)
     gap:SetScript("OnShow", function(self) self:SetText(db().xpGap) end)
     gap:SetScript("OnTextChanged", function(self, user)
         local v = tonumber(self:GetText()); if user and v and v > 0 then db().xpGap = v; ns.Resort() end
     end)
-    local gapHint = label(o, "GameFontDisable", "Blizzard has changed this rule before - if it changes again, update the number here.")
-    gapHint:SetPoint("TOPLEFT", 28, y - 24)
-
-    y = y - 62
-    local expL = label(o, "GameFontHighlight", "Forget applicants after")
-    expL:SetPoint("TOPLEFT", 28, y)
-    local exp = editbox(o, 36, true)
+    local gapHint = label(adv, "GameFontDisable", "Blizzard has changed this rule before - if it changes again, update the number here.")
+    gapHint:SetPoint("TOPLEFT", 28, ay - 24)
+    ay = ay - 62
+    local expL = label(adv, "GameFontHighlight", "Forget applicants after")
+    expL:SetPoint("TOPLEFT", 28, ay)
+    local exp = editbox(adv, 36, true)
     exp:SetPoint("LEFT", expL, "RIGHT", 10, 0)
-    local expL2 = label(o, "GameFontHighlight", "minutes without a new whisper.")
+    local expL2 = label(adv, "GameFontHighlight", "minutes without a new whisper.")
     expL2:SetPoint("LEFT", exp, "RIGHT", 8, 0)
     exp:SetScript("OnShow", function(self) self:SetText(db().expireMin) end)
     exp:SetScript("OnTextChanged", function(self, user)
         local v = tonumber(self:GetText()); if user and v and v > 0 then db().expireMin = v end
     end)
 
-    y = y - 56
-    section(o, "Quick replies", y)
-    y = y - 34
-    local hint = label(o, "GameFontDisable", "{role} = a role you still need      {dungeon} = your dungeon")
-    hint:SetPoint("TOPLEFT", 28, y)
-    y = y - 26
+    ay = ay - 56
+    section(adv, "Quick replies", ay)
+    ay = ay - 34
+    local hint = label(adv, "GameFontDisable", "{role} = a role you still need      {dungeon} = your dungeon")
+    hint:SetPoint("TOPLEFT", 28, ay)
+    ay = ay - 26
     for i = 1, 4 do
-        local n = label(o, "GameFontNormal", i .. ".")
-        n:SetPoint("TOPLEFT", 28, y - 4)
-        local e = editbox(o, OW - 90, false)
+        local n = label(adv, "GameFontNormal", i .. ".")
+        n:SetPoint("TOPLEFT", 28, ay - 4)
+        local e = editbox(adv, OW - 90, false)
         e:SetMaxLetters(200)
-        e:SetPoint("TOPLEFT", 52, y)
+        e:SetPoint("TOPLEFT", 52, ay)
         e:SetScript("OnShow", function(self) self:SetText(db().templates[i] or "") end)
         e:SetScript("OnTextChanged", function(self, user) if user then db().templates[i] = self:GetText() end end)
-        y = y - 32
+        ay = ay - 32
     end
 
-    y = y - 28
-    section(o, "LFG post", y)
-    y = y - 36
-    local nl = label(o, "GameFontHighlight", "Extra text added to the end of your post (optional):")
-    nl:SetPoint("TOPLEFT", 28, y)
-    local note = editbox(o, OW - 66, false)
+    ay = ay - 28
+    section(adv, "LFG post", ay)
+    ay = ay - 36
+    local nl = label(adv, "GameFontHighlight", "Extra text added to the end of your post (optional):")
+    nl:SetPoint("TOPLEFT", 28, ay)
+    local note = editbox(adv, OW - 66, false)
     note:SetMaxLetters(80)
-    note:SetPoint("TOPLEFT", 32, y - 22)
+    note:SetPoint("TOPLEFT", 32, ay - 22)
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
     note:SetScript("OnTextChanged", function(self, user) if user then db().note = self:GetText(); refresh() end end)
+    ay = ay - 74
 
-    -- The window grows to fit everything above.
-    y = y - 22 - 24
-    o:SetHeight(-y + 24)
+    section(adv, "Reset", ay)
+    ay = ay - 40
+    local resetWin = button(adv, "Reset window sizes and positions", 230, 26)
+    resetWin:SetPoint("TOPLEFT", 28, ay)
+    resetWin:SetScript("OnClick", function() ns.ResetWindows() end)
+    local resetAll = button(adv, "Reset all settings", 160, 26)
+    resetAll:SetPoint("LEFT", resetWin, "RIGHT", 12, 0)
+    resetAll:SetScript("OnClick", function(self)
+        if self.armed then
+            ns.ResetSettings()
+        else
+            self.armed = true
+            self:SetText("|cffff5050Click again to confirm|r")
+            if C_Timer then C_Timer.After(4, function() self.armed = nil; self:SetText("Reset all settings") end) end
+        end
+    end)
+    tooltip(resetAll, { "Reset all settings", "Puts every Party Mail setting back to default and reloads your UI." })
+    ay = ay - 40
+    adv:SetHeight(-ay)
+
+    local function layout()
+        local open = db().advancedOpen and true or false
+        adv:SetShown(open)
+        advBtn.icon:SetTexture(open and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
+        advBtn.hint:SetText(open and "click to hide" or "filters, XP rule, quick replies, LFG post, reset")
+        o:SetHeight(-advTop + (open and adv:GetHeight() or 0) + 16)
+    end
+    advBtn:SetScript("OnClick", function() db().advancedOpen = not db().advancedOpen; layout() end)
+    o:SetScript("OnShow", layout)
+    layout()
     return o
+end
+
+function ns.ResetWindows()
+    ns.db.scale, ns.db.optScale = 1, 1
+    if frame then
+        frame:SetScale(1)
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", 0, 60)
+    end
+    if optFrame then
+        optFrame:SetScale(1)
+        optFrame:ClearAllPoints()
+        if frame and frame:IsShown() then optFrame:SetPoint("TOPLEFT", frame, "TOPRIGHT", 8, 0) else optFrame:SetPoint("CENTER") end
+    end
+    ns.Print("Window sizes and positions reset.")
 end
 
 function ns.ToggleOptions()
