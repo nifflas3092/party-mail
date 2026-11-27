@@ -755,6 +755,7 @@ SlashCmdList.PARTYMAIL = function(arg)
     elseif arg == "off" then ns.SetRecruiting(false); ns.Print("Recruiting OFF.")
     elseif arg == "clear" then ns.ClearAll()
     elseif arg == "demo" then ns.Demo()
+    elseif arg:match("^demo%s+%d+") then ns.StressDemo(tonumber(arg:match("%d+")))
     elseif arg:match("^scale") then
         local v = tonumber(arg:match("^scale%s+([%d%.]+)"))
         if v then
@@ -767,16 +768,51 @@ SlashCmdList.PARTYMAIL = function(arg)
         ns.db.minimap.hide = not ns.db.minimap.hide
         if ns.UpdateMinimap then ns.UpdateMinimap() end
     elseif arg == "help" then
-        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | scale 0.8 - window size | minimap - show/hide button")
+        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | demo 30 - stress test | scale 0.8 - window size | minimap - show/hide button")
     else
         if ns.Toggle then ns.Toggle() end
     end
 end
 
+-- Stress test: lots of fake applicants with long names, long messages and odd text.
+function ns.StressDemo(n)
+    n = math.max(1, math.min(100, n or 30))
+    local first = { "Thalric", "Mirabel", "Bartholomew", "Zyx", "Annaliese", "Kezzik", "Grub", "Ozzymandias",
+        "Éowyn", "Sylwen", "Q", "Throkkagar", "Mistyfeather", "Lo", "Vandersnatch", "Ælfric" }
+    local last = { "Ashvale", "Dawnsong", "Thunderbranchington-Smythe", "Moss", "Gearspark", "Tallowfoot",
+        "Bloodmane", "Silverwhisperwind", "O", "Stormcrow", "Ironhide", "von Grimsby" }
+    local msgs = {
+        "inv", "+", "x", "inv prot warr 22", "holy pala lvl 21 can heal",
+        "hi! I am a level 24 restoration druid and I can also tank in bear form if your tank leaves, I have done this dungeon a bunch of times and know every pull, invite please :)",
+        "dps lock 19", "LF group? healer here 23", "хилер 25 инвайт пожалуйста", "heiler stufe 30 bitte einladen",
+        "can i join? ready now", "40 rogue can carry lol", "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+        "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "tank 21 geared, will lead", "me pls",
+    }
+    local classes = { "WARRIOR", "PALADIN", "DRUID", "PRIEST", "SHAMAN", "MAGE", "ROGUE", "HUNTER", "WARLOCK", false }
+    local was, snd, fl, ao = ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = true, false, false, false
+    local made = 0
+    for i = 1, n do
+        local name = first[(i - 1) % #first + 1] .. " " .. last[math.floor((i - 1) / #first) % #last + 1]
+        local app = ns.AddWhisper(name, msgs[(i * 5 - 1) % #msgs + 1], nil)
+        if app then
+            local c = classes[(i * 3 - 1) % #classes + 1]
+            if c then app.class = c; app.classGuessed = nil end
+            if i % 4 == 0 then ns.AddWhisper(name, msgs[(i * 3) % #msgs + 1], nil) end -- some send two
+            ns.ResolveRole(app)
+            made = made + 1
+        end
+    end
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = was, snd, fl, ao
+    ns.Resort()
+    if ns.Show then ns.Show() end
+    ns.Print(("Stress test: added %d fake applicants. Scroll the list with your mouse wheel. Use Clear to remove them."):format(made))
+end
+
 -- Sample data so new users (and screenshots) can see how it works.
 function ns.Demo()
-    local was = ns.db.recruiting
-    ns.db.recruiting = true
+    local was, snd, fl, ao = ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = true, false, false, false
     local samples = {
         { "Thalric Ashvale", "inv prot warr 22" },
         { "Mirabel Dawnsong", "hi! holy pala lvl 21 can heal" },
@@ -790,7 +826,7 @@ function ns.Demo()
         local app = ns.AddWhisper(s[1], s[2], nil)
         if app and classes[i] then app.class = classes[i]; app.classGuessed = nil; ns.ResolveRole(app) end
     end
-    ns.db.recruiting = was
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = was, snd, fl, ao
     ns.Resort()
     if ns.Show then ns.Show() end
     ns.Print("Added sample applicants. Use 'Clear' to remove them.")
