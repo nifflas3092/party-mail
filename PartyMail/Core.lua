@@ -216,7 +216,7 @@ function ns.Resort()
     local expire = (ns.db.expireMin or 20) * 60
     local t = now()
     for k, app in pairs(ns.applicants) do
-        if (app.status == "new" or app.status == "seen") and t - (app.last or t) > expire then
+        if app.status ~= "joined" and t - (app.last or t) > expire then
             ns.applicants[k] = nil
         else
             app.score = ns.Score(app)

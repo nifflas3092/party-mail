@@ -389,18 +389,8 @@ local function applyScale(f, dbKey, s, quiet, what)
     if not quiet then ns.Print(("%s size %d%%."):format(what or "Window", s * 100)) end
 end
 
--- A- / A+ buttons left of `anchor`, plus a drag grip in the bottom-right corner.
-local function addSizeControls(f, anchor, dbKey, baseWidth, what)
-    local set = function(v, quiet) applyScale(f, dbKey, v, quiet, what) end
-    local bigger = button(f, "A+", 28, 20)
-    bigger:SetPoint("RIGHT", anchor, "LEFT", -2, 0)
-    bigger:SetScript("OnClick", function() set((ns.db[dbKey] or 1) + 0.1) end)
-    tooltip(bigger, { "Bigger", "Makes this window bigger. You can also drag the bottom-right corner." })
-    local smaller = button(f, "A-", 28, 20)
-    smaller:SetPoint("RIGHT", bigger, "LEFT", -2, 0)
-    smaller:SetScript("OnClick", function() set((ns.db[dbKey] or 1) - 0.1) end)
-    tooltip(smaller, { "Smaller", "Makes this window smaller. You can also drag the bottom-right corner." })
-
+-- A drag grip in the bottom-right corner that resizes the window smoothly.
+local function addSizeControls(f, _, dbKey, baseWidth)
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", -3, 3)
@@ -408,16 +398,32 @@ local function addSizeControls(f, anchor, dbKey, baseWidth, what)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnMouseDown", function(self)
-        local startX = GetCursorPosition()
-        local startScale = ns.db[dbKey] or 1
+    grip:SetScript("OnMouseDown", function(self, btn)
+        if btn and btn ~= "LeftButton" then return end
+        local left, top = f:GetLeft(), f:GetTop()
+        if not left or not top then return end
         local ui = UIParent:GetEffectiveScale()
+        local startX = GetCursorPosition() / ui
+        local startScale = f:GetScale() or 1
+        -- Remember where the top-left corner is on screen, once, so it never drifts.
+        local leftUI, topUI = left * startScale, top * startScale
+        local moved = false
         self:SetScript("OnUpdate", function()
-            local x = GetCursorPosition()
-            set(startScale * (1 + ((x - startX) / ui) / (baseWidth * startScale)), true)
+            local dx = GetCursorPosition() / ui - startX
+            if not moved and math.abs(dx) < 3 then return end -- a plain click does nothing
+            moved = true
+            local s = math.max(MIN_SCALE, math.min(MAX_SCALE, startScale + dx / baseWidth))
+            f:SetScale(s)
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", leftUI / s, topUI / s)
+            ns.db[dbKey] = s
+            if f.layout then f.layout() end
         end)
     end)
-    grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    grip:SetScript("OnMouseUp", function(self)
+        self:SetScript("OnUpdate", nil)
+        if ns.db[dbKey] then ns.db[dbKey] = math.floor(ns.db[dbKey] * 100 + 0.5) / 100 end
+    end)
     tooltip(grip, { "Resize", "Drag to make this window bigger or smaller." })
 end
 
@@ -482,7 +488,7 @@ local function buildOptions()
     title:SetPoint("TOPLEFT", 20, -16)
     local close = CreateFrame("Button", nil, o, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
-    addSizeControls(o, close, "optScale", OW, "Options window")
+    addSizeControls(o, close, "optScale", OW)
 
     -- Everything below the title scrolls when the window can't fit on screen.
     local TOP, CW = 52, OW - 28
@@ -802,7 +808,7 @@ local function build()
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
 
-    addSizeControls(frame, close, "scale", W, "Window")
+    addSizeControls(frame, close, "scale", W)
 
     -- Row 1: recruiting toggle + dungeon picker
     frame.recruit = button(frame, "", 130, 24)
