@@ -22,6 +22,10 @@ local function mock(name)
       if k == "GetCenter" then return 100, 100 end
       if k == "GetEffectiveScale" then return 1 end
       if k == "GetFrameLevel" then return 1 end
+      if k == "GetStringWidth" then return #(rawget(self,"_text") or "") * 6 end
+      if k == "GetStringHeight" then return 14 end
+      if k == "GetVerticalScroll" then return rawget(self,"_vs") or 0 end
+      if k == "SetVerticalScroll" then rawset(self,"_vs",(...)); return end
       if k == "SetMinMaxValues" then rawset(self,"_min",(...)); rawset(self,"_max",select(2,...)); return end
       if k == "GetMinMaxValues" then return rawget(self,"_min") or 0, rawget(self,"_max") or 0 end
       if k == "SetValue" then rawset(self,"_val",(...)); return end

@@ -1,8 +1,8 @@
--- Party Mail - interface
+-- Party Mail - interface (chat-app style whisper inbox)
 local _, ns = ...
 
-local W, H = 640, 480
-local ROW_H, ROWS = 32, 9
+local W, H = 820, 540
+local LIST_W, ROW_H, MAXROWS = 280, 50, 12
 local ROLE_TEX = "Interface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES"
 local ROLE_COORDS = {
     TANK    = { 0, 19 / 64, 22 / 64, 41 / 64 },
@@ -18,8 +18,9 @@ local BACKDROP = {
 }
 local ACCENT = "|cff8fd3ff"
 
-local frame, rows, offset = nil, {}, 0
+local frame
 local popup -- shared popup menu
+local listOffset, selectedKey = 0, nil
 
 ------------------------------------------------------------------------
 -- Widget helpers
@@ -145,241 +146,344 @@ local function showPopup(anchor, items, columns)
 end
 
 ------------------------------------------------------------------------
--- Applicant rows
+-- Soft, flat buttons (replace the old red Blizzard buttons)
 ------------------------------------------------------------------------
-local STATUS_BG = {
-    new = { 0.25, 0.55, 0.95, 0.16 },
-    seen = { 1, 1, 1, 0.04 },
-    invited = { 0.95, 0.8, 0.2, 0.14 },
-    joined = { 0.2, 0.85, 0.3, 0.16 },
-    declined = { 0.5, 0.5, 0.5, 0.06 },
-    left = { 0.85, 0.2, 0.2, 0.10 },
+local STYLE = {
+    primary = { 0.20, 0.45, 0.78, 0.95 },
+    soft    = { 1, 1, 1, 0.08 },
+    good    = { 0.22, 0.55, 0.32, 0.95 },
+    danger  = { 0.62, 0.20, 0.20, 0.95 },
+    tab     = { 1, 1, 1, 0.04 },
+}
+local function flat(parent, text, w, h, style)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, h or 22)
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.10)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("CENTER", 0, 0)
+    b:SetFontString(fs)
+    b:SetText(text or "")
+    b:SetPushedTextOffset(0, -1)
+    function b:SetStyle(st)
+        local c = STYLE[st] or STYLE.soft
+        self.bg:SetColorTexture(c[1], c[2], c[3], c[4])
+        self.style = st
+    end
+    b:SetStyle(style or "soft")
+    b:SetScript("OnDisable", function(self) self:SetAlpha(0.4) end)
+    b:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
+    return b
+end
+-- The options window uses button(); give it the same soft style.
+local function button(parent, text, w, h) return flat(parent, text, w, h, "soft") end
+
+local function softBg(f, a)
+    local t = f:CreateTexture(nil, "BACKGROUND", nil, -6)
+    t:SetAllPoints()
+    t:SetColorTexture(1, 1, 1, a or 0.03)
+    return t
+end
+
+local EMPTY_TEXT = {
+    all = "No whispers yet - they'll show up here as they arrive.\nTry |cff8fd3ff/pmail demo|r to see how it looks.",
+    friends = "Whispers from friends and guildmates land here.",
+    group = "Turn on Recruiting or Post LFG.\nReplies land here, best match on top.",
+    trade = "Buying, selling and crafting whispers land here.",
+    other = "Whispers from everyone else land here.",
 }
 
-local function rowTooltip(row)
-    local app = row.app
-    if not app then return {} end
-    local r, g, b = classColor(app.class)
-    local lines = { ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, app.name) }
-    local cls = app.classLocal or (app.class and app.class:sub(1, 1) .. app.class:sub(2):lower()) or "Unknown class"
-    if app.classGuessed then cls = cls .. " (from their message)" end
-    lines[#lines + 1] = cls .. (app.race and (" - " .. app.race) or "")
-    if app.level then
-        lines[#lines + 1] = ("Level %d %s"):format(app.level, app.levelSource == "game" and "(confirmed)" or "(from their message)")
-        local lo, hi = ns.GetRange()
-        local xp = ns.XPStatus(app.level, lo, hi, ns.db.xpGap)
-        if xp == "none" then
-            lines[#lines + 1] = "|cffff5050Too high for this dungeon: nobody in the group would get XP.|r"
-        elseif xp == "partial" then
-            lines[#lines + 1] = "|cffffb030The lowest-level enemies would give the group no XP.|r"
-        end
-    else
-        lines[#lines + 1] = "Level unknown - click Who, or target them."
-    end
-    local lv = ns.LeaverInfo(app.name)
-    if lv then
-        lines[#lines + 1] = ("|cffff5050Left your group early %d time%s before.|r"):format(lv.n, lv.n == 1 and "" or "s")
-    end
-    if app.status == "left" then lines[#lines + 1] = "|cffff9090Has left your group.|r" end
-    lines[#lines + 1] = " "
-    for _, m in ipairs(app.messages) do
-        lines[#lines + 1] = ("|cff888888%s ago:|r %s"):format(ago(m.t), m.text)
-    end
-    lines[#lines + 1] = " "
-    lines[#lines + 1] = "|cff8fd3ffClick the row to whisper. Click a role icon to set their role.|r"
-    return lines
-end
+------------------------------------------------------------------------
+-- Conversation list (left)
+------------------------------------------------------------------------
+local listRows, currentList, visibleRows = {}, {}, 8
 
-local function makeRow(parent, i)
-    local row = CreateFrame("Button", nil, parent)
-    row:SetSize(W - 24, ROW_H - 2)
-    row:SetPoint("TOPLEFT", 12, -((i - 1) * ROW_H))
-    row.bg = row:CreateTexture(nil, "BACKGROUND")
-    row.bg:SetAllPoints()
-    local hl = row:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.06)
-
-    row.icon = row:CreateTexture(nil, "ARTWORK")
-    row.icon:SetSize(22, 22)
-    row.icon:SetPoint("LEFT", 6, 0)
-
-    row.name = label(row, "GameFontNormal")
-    row.name:SetPoint("LEFT", 34, 0)
-    row.name:SetWidth(138)
-    row.name:SetJustifyH("LEFT")
-    row.name:SetWordWrap(false)
-
-    row.level = label(row, "GameFontHighlight")
-    row.level:SetPoint("LEFT", 176, 0)
-    row.level:SetWidth(60)
-    row.level:SetJustifyH("LEFT")
-
-    row.roles = {}
-    for k, role in ipairs(ns.ROLES) do
-        local rb = CreateFrame("Button", nil, row)
-        rb:SetSize(20, 20)
-        rb:SetPoint("LEFT", 236 + (k - 1) * 22, 0)
-        rb.tex = roleIcon(rb, role, 20)
-        rb.tex:SetAllPoints()
-        rb.role = role
-        rb:SetScript("OnClick", function() if row.app then ns.SetRole(row.app, role) end end)
-        tooltip(rb, { "Set role: " .. ns.ROLE_LABEL[role] })
-        row.roles[role] = rb
-    end
-
-    row.msg = label(row, "GameFontDisableSmall")
-    row.msg:SetPoint("LEFT", 306, 0)
-    row.msg:SetWidth(120)
-    row.msg:SetJustifyH("LEFT")
-    row.msg:SetWordWrap(false)
-
-    row.age = label(row, "GameFontDisableSmall")
-    row.age:SetPoint("LEFT", 430, 0)
-    row.age:SetWidth(36)
-
-    row.invite = button(row, "Invite", 46, 20)
-    row.invite:SetPoint("LEFT", 468, 0)
-    row.invite:SetScript("OnClick", function() if row.app then ns.Invite(row.app) end end)
-    tooltip(row.invite, function() return { "Invite", row.invite.tip or "Invites them to your group." } end)
-
-    row.reply = button(row, "Reply", 44, 20)
-    row.reply:SetPoint("LEFT", row.invite, "RIGHT", 2, 0)
-    row.reply:SetScript("OnClick", function(self)
-        local app = row.app
-        if not app then return end
-        local items = {}
-        for idx, tpl in ipairs(ns.db.templates) do
-            if tpl ~= "" then
-                items[#items + 1] = { text = ns.FillTemplate(tpl, app), func = function() ns.Reply(app, idx) end }
-            end
-        end
-        items[#items + 1] = { text = "|cff8fd3ffType my own...|r", func = function() ns.OpenWhisper(app) end }
-        showPopup(self, items, 1)
-    end)
-
-    row.who = button(row, "Who", 32, 20)
-    row.who:SetPoint("LEFT", row.reply, "RIGHT", 2, 0)
-    row.who:SetScript("OnClick", function() if row.app then ns.WhoLookup(row.app) end end)
-    tooltip(row.who, { "Look up level", "Runs a /who for this player to confirm their level and class." })
-
-    row.x = button(row, "x", 18, 20)
-    row.x:SetPoint("LEFT", row.who, "RIGHT", 2, 0)
-    row.x:SetScript("OnClick", function() if row.app then ns.Dismiss(row.app) end end)
-    tooltip(row.x, { "Dismiss", "Moves them to the bottom. No message is sent." })
-
-    row:SetScript("OnClick", function() if row.app then ns.OpenWhisper(row.app) end end)
-    tooltip(row, function() return rowTooltip(row) end)
-    return row
-end
-
-local function updateRow(row, app)
-    row.app = app
-    if not app then row:Hide() return end
-    row:Show()
-    local c = STATUS_BG[app.status] or STATUS_BG.seen
-    row.bg:SetColorTexture(c[1], c[2], c[3], c[4])
-    setClassIcon(row.icon, app.class)
-    local r, g, b = classColor(app.class)
-    row.name:SetText(app.name)
-    row.name:SetTextColor(r, g, b)
-    if app.status == "declined" then row.name:SetTextColor(0.5, 0.5, 0.5) end
-
+local function rolePrefix(app)
     local lo, hi = ns.GetRange()
+    local bits = {}
     if app.level then
         local fit = ns.LevelFit(app.level, lo, hi)
         local col = fit == "fit" and "|cff40ff60" or fit == "low" and "|cffff9030" or "|cffffd040"
-        local txt = col .. app.level .. "|r"
+        bits[#bits + 1] = col .. app.level .. "|r"
         local xp = ns.XPStatus(app.level, lo, hi, ns.db.xpGap)
-        if xp == "none" then txt = txt .. " |cffff4040noXP|r" elseif xp == "partial" then txt = txt .. " |cffffb030XP-|r" end
-        row.level:SetText(txt)
-    else
-        row.level:SetText("|cff777777--|r")
+        if xp == "none" then bits[#bits + 1] = "|cffff4040noXP|r" elseif xp == "partial" then bits[#bits + 1] = "|cffffb030XP-|r" end
     end
-
-    local possible = ns.PossibleRoles(app)
-    for role, rb in pairs(row.roles) do
-        if app.role == role then
-            rb.tex:SetAlpha(1); rb.tex:SetDesaturated(false)
-        elseif possible[role] then
-            rb.tex:SetAlpha(0.45); rb.tex:SetDesaturated(true)
-        else
-            rb.tex:SetAlpha(0.08); rb.tex:SetDesaturated(true)
-        end
-    end
-
-    local last = app.messages[#app.messages]
+    if app.role then bits[#bits + 1] = "|cffd8d8d8" .. ns.ROLE_LABEL[app.role] .. "|r" end
     local lv = ns.LeaverInfo(app.name)
-    local prefix = lv and ("|cffff5050[left early x%d]|r "):format(lv.n) or ""
-    row.msg:SetText(prefix .. (last and last.text or ""))
-    row.age:SetText(ago(app.last))
+    if lv then bits[#bits + 1] = ("|cffff5050left early x%d|r"):format(lv.n) end
+    if app.status == "invited" then bits[#bits + 1] = "|cffffd040invited|r"
+    elseif app.status == "joined" then bits[#bits + 1] = "|cff40ff60in group|r"
+    elseif app.status == "left" then bits[#bits + 1] = "|cffff9090left|r" end
+    return #bits > 0 and (table.concat(bits, "  ") .. "  ") or ""
+end
 
-    local status = app.status
-    row.invite:SetEnabled(status ~= "joined")
-    row.invite:SetText(status == "invited" and "Again" or status == "joined" and "In" or "Invite")
-    row.invite.tip = ns.db.inviteReply and "Invites them and sends your first quick reply." or "Invites them to your group."
-    row.who:SetShown(app.levelSource ~= "game" and status ~= "joined")
+local function selectConversation(app)
+    selectedKey = app and app.key or nil
+    if app then ns.MarkRead(app) end
+    if frame and frame.reply then frame.reply:SetText("") end
+    ns.Refresh()
+end
+
+local function makeListRow(parent, i)
+    local r = CreateFrame("Button", nil, parent)
+    r:SetSize(LIST_W, ROW_H - 4)
+    r:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    local hl = r:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.06)
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(26, 26)
+    r.icon:SetPoint("LEFT", 8, 0)
+    r.name = label(r, "GameFontNormal")
+    r.name:SetPoint("TOPLEFT", 42, -7)
+    r.name:SetWidth(LIST_W - 110)
+    r.name:SetJustifyH("LEFT")
+    r.name:SetWordWrap(false)
+    r.time = label(r, "GameFontDisableSmall")
+    r.time:SetPoint("TOPRIGHT", -10, -8)
+    r.preview = label(r, "GameFontDisableSmall")
+    r.preview:SetPoint("TOPLEFT", 42, -26)
+    r.preview:SetWidth(LIST_W - 74)
+    r.preview:SetJustifyH("LEFT")
+    r.preview:SetWordWrap(false)
+    r.dot = r:CreateTexture(nil, "OVERLAY")
+    r.dot:SetSize(18, 14)
+    r.dot:SetPoint("BOTTOMRIGHT", -8, 7)
+    r.dot:SetColorTexture(0.25, 0.55, 0.95, 1)
+    r.count = label(r, "GameFontHighlightSmall")
+    r.count:SetPoint("CENTER", r.dot, "CENTER", 0, 0)
+    r:SetScript("OnClick", function(self) if self.app then selectConversation(self.app) end end)
+    return r
+end
+
+local function updateListRow(r, app)
+    r.app = app
+    if not app then r:Hide() return end
+    r:Show()
+    local selected = app.key == selectedKey
+    r.bg:SetColorTexture(selected and 0.20 or 1, selected and 0.45 or 1, selected and 0.78 or 1, selected and 0.35 or 0.03)
+    setClassIcon(r.icon, app.class)
+    local cr, cg, cb = classColor(app.class)
+    r.name:SetText(app.name)
+    r.name:SetTextColor(cr, cg, cb)
+    r.time:SetText(ago(app.last))
+    local last = app.messages[#app.messages]
+    local msg = last and ((last.dir == "out" and "|cff8fd3ffYou:|r " or "") .. last.text) or ""
+    r.preview:SetText((app.category == "group" and rolePrefix(app) or "") .. msg)
+    local u = app.unread or 0
+    r.dot:SetShown(u > 0)
+    r.count:SetText(u > 0 and tostring(u) or "")
 end
 
 ------------------------------------------------------------------------
--- Refresh
+-- Conversation view (right): header, message bubbles, reply box
+------------------------------------------------------------------------
+local bubbles = {}
+
+local function getBubble(i)
+    local b = bubbles[i]
+    if b then return b end
+    b = CreateFrame("Frame", nil, frame.threadChild)
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints()
+    b.text = label(b, "GameFontHighlight")
+    b.text:SetPoint("TOPLEFT", 9, -7)
+    b.text:SetJustifyH("LEFT")
+    b.text:SetWordWrap(true)
+    b.time = label(frame.threadChild, "GameFontDisableSmall")
+    bubbles[i] = b
+    return b
+end
+
+local function renderThread(app)
+    local paneW = frame.pane:GetWidth() or (W - LIST_W - 36)
+    local maxW = math.floor((paneW - 40) * 0.72)
+    local y = -10
+    local n = app and #app.messages or 0
+    for i = 1, n do
+        local m = app.messages[i]
+        local b = getBubble(i)
+        b.text:SetWidth(maxW)
+        b.text:SetText(m.text)
+        local tw = math.min(maxW, math.ceil(b.text:GetStringWidth() or maxW))
+        b.text:SetWidth(tw)
+        local th = math.ceil(b.text:GetStringHeight() or 14)
+        b:SetSize(tw + 18, th + 14)
+        b:ClearAllPoints()
+        b.time:ClearAllPoints()
+        if m.dir == "out" then
+            b:SetPoint("TOPRIGHT", frame.threadChild, "TOPRIGHT", -12, y)
+            b.bg:SetColorTexture(0.20, 0.42, 0.72, 0.90)
+            b.time:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", -2, -2)
+            b.time:SetText("You - " .. ago(m.t))
+        else
+            b:SetPoint("TOPLEFT", frame.threadChild, "TOPLEFT", 10, y)
+            b.bg:SetColorTexture(1, 1, 1, 0.10)
+            b.time:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 2, -2)
+            b.time:SetText(ago(m.t))
+        end
+        b:Show()
+        b.time:Show()
+        y = y - (th + 14) - 20
+    end
+    for i = n + 1, #bubbles do bubbles[i]:Hide(); bubbles[i].time:Hide() end
+    local contentH = -y + 4
+    frame.threadChild:SetHeight(contentH)
+    local viewH = frame.threadScroll:GetHeight() or 300
+    frame.threadMax = math.max(0, contentH - viewH)
+    if frame.threadStick ~= false then frame.threadScroll:SetVerticalScroll(frame.threadMax) end
+end
+
+local function updatePane(app)
+    local p = frame.pane
+    p.empty:SetShown(not app)
+    p.content:SetShown(app and true or false)
+    if not app then
+        p.empty:SetText(#currentList > 0 and "Pick a conversation on the left." or EMPTY_TEXT[ns.db.tab or "all"])
+        return
+    end
+    setClassIcon(p.icon, app.class)
+    local cr, cg, cb = classColor(app.class)
+    p.name:SetText(app.name)
+    p.name:SetTextColor(cr, cg, cb)
+    local bits = {}
+    local cls = app.classLocal or (app.class and (app.class:sub(1, 1) .. app.class:sub(2):lower()))
+    if app.level then bits[#bits + 1] = "Level " .. app.level end
+    if cls then bits[#bits + 1] = cls end
+    bits[#bits + 1] = ns.TAB_LABEL[app.category or "other"]
+    local sub = table.concat(bits, "  -  ")
+    if app.category == "group" then
+        local lo, hi = ns.GetRange()
+        local xp = ns.XPStatus(app.level, lo, hi, ns.db.xpGap)
+        if xp == "none" then sub = sub .. "  |cffff5050- too high, nobody would get XP|r"
+        elseif xp == "partial" then sub = sub .. "  |cffffb030- lowest enemies give no XP|r" end
+    end
+    local lv = ns.LeaverInfo(app.name)
+    if lv then sub = sub .. ("  |cffff5050- left early %dx before|r"):format(lv.n) end
+    p.sub:SetText(sub)
+
+    -- role picker only for LFG applicants
+    local possible = ns.PossibleRoles(app)
+    for role, rb in pairs(p.roles) do
+        rb:SetShown(app.category == "group")
+        if app.role == role then rb.tex:SetAlpha(1); rb.tex:SetDesaturated(false)
+        elseif possible[role] then rb.tex:SetAlpha(0.45); rb.tex:SetDesaturated(true)
+        else rb.tex:SetAlpha(0.08); rb.tex:SetDesaturated(true) end
+    end
+    p.invite:SetText(app.status == "invited" and "Invite again" or app.status == "joined" and "In group" or "Invite")
+    p.invite:SetEnabled(app.status ~= "joined")
+    p.who:SetShown(app.levelSource ~= "game")
+    renderThread(app)
+end
+
+------------------------------------------------------------------------
+-- Refresh everything
 ------------------------------------------------------------------------
 local function refresh()
     if not frame then return end
     local db = ns.db
-    -- recruit toggle
-    if db.recruiting then
-        frame.recruit:SetText("|cff40ff60Recruiting|r")
-    else
-        frame.recruit:SetText("|cffaaaaaaNot recruiting|r")
+    local tab = db.tab or "all"
+
+    -- tabs with unread counts
+    for _, t in ipairs(ns.TABS) do
+        local b = frame.tabs[t]
+        local u = ns.Unread(t)
+        b:SetText(ns.TAB_LABEL[t] .. (u > 0 and ("  |cff8fd3ff" .. u .. "|r") or ""))
+        b:SetStyle(t == tab and "primary" or "tab")
     end
-    -- dungeon + range
-    local lo, hi, dname = ns.GetRange()
-    frame.dungeon:SetText(dname .. "  |cff888888(" .. lo .. "-" .. hi .. ")|r  v")
-    local custom = (ns.DUNGEONS[db.dungeon] or ns.DUNGEONS[1]).lo == nil
-    frame.customLo:SetShown(custom); frame.customHi:SetShown(custom); frame.customDash:SetShown(custom)
-    -- needs
-    for _, role in ipairs(ns.ROLES) do frame.needText[role]:SetText(db.need[role] or 0) end
-    -- channel + post preview
-    frame.channel:SetText("in: " .. (db.channel or ns.DefaultChannel() or "?"))
-    local post = ns.BuildPost()
-    frame.preview:SetText(post and ("|cff888888Post:|r " .. post) or "|cff888888Set what you need to build an LFG post.|r")
-    -- XP banner
-    local st, who, lvl = ns.PartyXP()
-    if st == "none" then
-        frame.xp:SetText(("|cffff5050XP warning:|r %s (level %d) is too high - nobody gets XP in %s."):format(who or "?", lvl or 0, dname))
-    elseif st == "partial" then
-        frame.xp:SetText(("|cffffb030XP note:|r %s (level %d) means the lowest enemies in %s give no XP."):format(who or "?", lvl or 0, dname))
-    else
-        frame.xp:SetText(("|cff40ff60Party XP OK|r for %s  |cff666666(rule: no XP if someone is more than %d levels above an enemy)|r"):format(dname, db.xpGap))
-    end
-    -- list
-    local n = #ns.order
-    offset = math.max(0, math.min(offset, n - ROWS))
-    for i = 1, ROWS do updateRow(rows[i], ns.order[i + offset]) end
-    -- scroll indicator: thin bar + arrows, only when there's more than fits
-    local sb = frame.scrollInd
-    if sb then
-        local extra = n - ROWS
-        sb:SetShown(extra > 0)
-        if extra > 0 then
-            local trackH = ROWS * ROW_H - 32 -- arrows (12 + 12) plus gaps
-            local thumbH = math.max(14, trackH * ROWS / n)
-            sb.thumb:SetHeight(thumbH)
-            sb.thumb:ClearAllPoints()
-            sb.thumb:SetPoint("TOP", sb.track, "TOP", 0, -((trackH - thumbH) * offset / extra))
-            sb.up:SetAlpha(offset > 0 and 1 or 0.25)
-            sb.down:SetAlpha(offset < extra and 1 or 0.25)
+
+    -- recruiting bar only on the Groups tab
+    local rb = frame.recruitBar
+    local showRB = tab == "group"
+    rb:SetShown(showRB)
+    local top = showRB and -154 or -80
+    frame.body:ClearAllPoints()
+    frame.body:SetPoint("TOPLEFT", 12, top)
+    frame.body:SetPoint("BOTTOMRIGHT", -12, 14)
+    if showRB then
+        rb.recruit:SetText(db.recruiting and "Recruiting" or "Not recruiting")
+        rb.recruit:SetStyle(db.recruiting and "good" or "soft")
+        local lo, hi, dname = ns.GetRange()
+        rb.dungeon:SetText(dname .. "  |cff999999" .. lo .. "-" .. hi .. "|r  v")
+        local custom = (ns.DUNGEONS[db.dungeon] or ns.DUNGEONS[1]).lo == nil
+        rb.customLo:SetShown(custom); rb.customHi:SetShown(custom); rb.customDash:SetShown(custom)
+        for _, role in ipairs(ns.ROLES) do rb.needText[role]:SetText(db.need[role] or 0) end
+        rb.channel:SetText("in: " .. (db.channel or ns.DefaultChannel() or "?"))
+        local st, who, lvl = ns.PartyXP()
+        if st == "none" then
+            rb.xp:SetText(("|cffff5050XP warning:|r %s (%d) is too high - nobody gets XP in %s."):format(who or "?", lvl or 0, dname))
+        elseif st == "partial" then
+            rb.xp:SetText(("|cffffb030XP note:|r %s (%d) - the lowest enemies in %s give no XP."):format(who or "?", lvl or 0, dname))
+        else
+            rb.xp:SetText(("|cff40ff60Party XP OK|r for %s"):format(dname))
         end
     end
-    frame.empty:SetShown(n == 0)
-    frame.empty:SetText(db.recruiting
-        and "Waiting for whispers... they'll appear here, best match on top."
-        or "Turn on |cff40ff60Recruiting|r (or Post LFG) and incoming whispers will be collected here.\nTry |cff8fd3ff/pmail demo|r to see how it looks.")
-    frame.count:SetText(("%d applicant%s%s"):format(n, n == 1 and "" or "s", ns.unseen > 0 and (" - " .. ACCENT .. ns.unseen .. " new|r") or ""))
-    frame.more:SetText(n > ROWS and ("%d-%d of %d (scroll)"):format(offset + 1, math.min(n, offset + ROWS), n) or "")
+
+    -- conversation list
+    currentList = ns.List(tab)
+    local bodyH = (H - (showRB and 154 or 80) - 14)
+    visibleRows = math.max(1, math.min(MAXROWS, math.floor(bodyH / ROW_H)))
+    local n = #currentList
+    listOffset = math.max(0, math.min(listOffset, n - visibleRows))
+    -- keep a valid selection in this tab
+    local selApp = selectedKey and ns.applicants[selectedKey]
+    local inTab = false
+    for _, a in ipairs(currentList) do if a == selApp then inTab = true break end end
+    if not inTab then selApp = currentList[1]; selectedKey = selApp and selApp.key end
+    if selApp and frame:IsShown() and (selApp.unread or 0) > 0 then
+        selApp.unread = 0
+        if selApp.status == "new" then selApp.status = "seen" end
+        ns.unseen = ns.Unread("all")
+    end
+    for i = 1, MAXROWS do
+        updateListRow(listRows[i], i <= visibleRows and currentList[i + listOffset] or nil)
+    end
+    frame.listEmpty:SetShown(n == 0)
+    frame.listEmpty:SetText(EMPTY_TEXT[tab])
+
+    -- list scroll indicator
+    local sb = frame.listInd
+    local extra = n - visibleRows
+    sb:SetShown(extra > 0)
+    if extra > 0 then
+        local trackH = visibleRows * ROW_H - 32
+        sb:SetHeight(visibleRows * ROW_H)
+        local thumbH = math.max(14, trackH * visibleRows / n)
+        sb.thumb:SetHeight(thumbH)
+        sb.thumb:ClearAllPoints()
+        sb.thumb:SetPoint("TOP", sb.track, "TOP", 0, -((trackH - thumbH) * listOffset / extra))
+        sb.up:SetAlpha(listOffset > 0 and 1 or 0.25)
+        sb.down:SetAlpha(listOffset < extra and 1 or 0.25)
+    end
+
+    updatePane(selApp)
+    if ns.UpdateMinimap then ns.UpdateMinimap() end
 end
 ns.Refresh = refresh
+
+function ns.IsViewing(app)
+    return frame and frame:IsShown() and app and app.key == selectedKey and (ns.db.tab == "all" or ns.db.tab == app.category)
+end
+
+function ns.RemoveConversation(app)
+    if not app then return end
+    ns.applicants[app.key] = nil
+    if selectedKey == app.key then selectedKey = nil end
+    ns.Resort()
+end
+
+function ns.SetTab(t)
+    ns.db.tab = t
+    listOffset = 0
+    selectedKey = nil
+    if frame and frame.threadScroll then frame.threadStick = true end
+    refresh()
+end
 
 ------------------------------------------------------------------------
 -- Window scaling (shared by the main window and the options window)
@@ -569,10 +673,10 @@ local function buildOptions()
     gen:SetWidth(CW)
     local y = -10
     local general = {
-        { "Quiet mode: keep applicant whispers out of your chat window while recruiting", "quiet" },
-        { "Play a sound when a new applicant whispers", "sound" },
+        { "Quiet mode: keep whispers out of your chat window (read and answer them in Party Mail)", "quiet" },
+        { "Play a sound when someone new whispers you", "sound" },
         { "Flash the game's taskbar icon when someone whispers (handy when you're tabbed out)", "flash" },
-        { "Open the inbox when the first applicant whispers", "autoOpen" },
+        { "Open Party Mail when someone answers your LFG post", "autoOpen" },
         { "Turn recruiting off automatically when the group is full", "autoStop" },
     }
     for _, g in ipairs(general) do
@@ -613,15 +717,15 @@ local function buildOptions()
     adv:SetWidth(CW)
 
     local ay = -10
-    section(adv, "Who counts as an applicant", ay)
+    section(adv, "Groups tab", ay)
     ay = ay - 36
     do
-        local get, set = flag("ignoreFriends")
-        checkbox(adv, "Ignore whispers from friends and guildmates", get, set, ay)
-        ay = ay - 34
-        get, set = flag("smartFilter")
-        checkbox(adv, "Only collect whispers that look like replies (\"inv\", \"+\", a class, role or level)", get, set, ay)
-        ay = ay - 50
+        local get, set = flag("smartFilter")
+        checkbox(adv, "While recruiting, only whispers that look like LFG replies go in Groups (\"inv\", \"+\", a class, role or level)", get, set, ay)
+        ay = ay - 40
+        local fl = label(adv, "GameFontDisable", "Friends and guildmates always go to Friends & Guild, and trade talk to Trade.")
+        fl:SetPoint("TOPLEFT", 28, ay)
+        ay = ay - 40
     end
 
     section(adv, "Early leavers", ay)
@@ -658,7 +762,7 @@ local function buildOptions()
     local gapHint = label(adv, "GameFontDisable", "Blizzard has changed this rule before - if it changes again, update the number here.")
     gapHint:SetPoint("TOPLEFT", 28, ay - 24)
     ay = ay - 62
-    local expL = label(adv, "GameFontHighlight", "Forget applicants after")
+    local expL = label(adv, "GameFontHighlight", "Forget LFG applicants after")
     expL:SetPoint("TOPLEFT", 28, ay)
     local exp = editbox(adv, 36, true)
     exp:SetPoint("LEFT", expL, "RIGHT", 10, 0)
@@ -737,7 +841,7 @@ local function buildOptions()
         y = y - 14
         advBtn:ClearAllPoints()
         advBtn:SetPoint("TOPLEFT", 20, y)
-        advBtn:SetOpen(aOpen, "click to hide", "filters, early leavers, XP rule, quick replies, reset")
+        advBtn:SetOpen(aOpen, "click to hide", "groups tab, early leavers, XP rule, quick replies, reset")
         y = y - 36
         adv:ClearAllPoints()
         adv:SetPoint("TOPLEFT", 0, y)
@@ -770,7 +874,7 @@ function ns.ResetWindows()
     if frame then
         frame:SetScale(1)
         frame:ClearAllPoints()
-        frame:SetPoint("CENTER", 0, 60)
+        frame:SetPoint("CENTER", 0, 40)
     end
     if optFrame then
         optFrame:SetScale(1)
@@ -799,7 +903,7 @@ end
 local function build()
     frame = CreateFrame("Frame", "PartyMailFrame", UIParent, "BackdropTemplate")
     frame:SetSize(W, H)
-    frame:SetPoint("CENTER", 0, 60)
+    frame:SetPoint("CENTER", 0, 40)
     frame:SetFrameStrata("HIGH")
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
@@ -808,32 +912,67 @@ local function build()
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:Hide()
-    backdrop(frame)
+    backdrop(frame, 0.05, 0.06, 0.08, 1)
     if UISpecialFrames then table.insert(UISpecialFrames, "PartyMailFrame") end
+    if frame.CreateAnimationGroup then
+        local ag = frame:CreateAnimationGroup()
+        if ag then
+            local a = ag:CreateAnimation("Alpha")
+            a:SetFromAlpha(0); a:SetToAlpha(1); a:SetDuration(0.15)
+            frame.fade = ag
+        end
+    end
 
+    -- title row
     local icon = frame:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(20, 20)
-    icon:SetPoint("TOPLEFT", 12, -9)
+    icon:SetSize(22, 22)
+    icon:SetPoint("TOPLEFT", 14, -11)
     icon:SetTexture("Interface\\Icons\\INV_Letter_15")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     local title = label(frame, "GameFontNormalLarge", "Party Mail")
-    title:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-    local sub = label(frame, "GameFontDisableSmall", "whispers sorted by role, class & level")
-    sub:SetPoint("LEFT", title, "RIGHT", 8, -1)
+    title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    local sub = label(frame, "GameFontDisableSmall", "your whisper inbox")
+    sub:SetPoint("LEFT", title, "RIGHT", 10, -1)
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
+    local opt = flat(frame, "Options", 70, 22, "soft")
+    opt:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    opt:SetScript("OnClick", function() ns.ToggleOptions() end)
+    local clear = flat(frame, "Clear tab", 70, 22, "soft")
+    clear:SetPoint("RIGHT", opt, "LEFT", -6, 0)
+    clear:SetScript("OnClick", function()
+        for _, app in ipairs(ns.List(ns.db.tab or "all")) do ns.applicants[app.key] = nil end
+        selectedKey = nil
+        ns.Resort()
+    end)
+    tooltip(clear, { "Clear tab", "Removes every conversation in this tab." })
 
-    addSizeControls(frame, close, "scale", W)
+    -- tabs
+    frame.tabs = {}
+    local widths = { all = 60, friends = 130, group = 90, trade = 74, other = 120 }
+    local x = 12
+    for _, t in ipairs(ns.TABS) do
+        local b = flat(frame, ns.TAB_LABEL[t], widths[t], 26, "tab")
+        b:SetPoint("TOPLEFT", x, -44)
+        b:SetScript("OnClick", function() ns.SetTab(t) end)
+        frame.tabs[t] = b
+        x = x + widths[t] + 4
+    end
 
-    -- Row 1: recruiting toggle + dungeon picker
-    frame.recruit = button(frame, "", 130, 24)
-    frame.recruit:SetPoint("TOPLEFT", 12, -38)
-    frame.recruit:SetScript("OnClick", function() ns.SetRecruiting(not ns.db.recruiting) end)
-    tooltip(frame.recruit, { "Recruiting", "While on, every whisper from someone outside your group is collected as an applicant." })
-
-    frame.dungeon = button(frame, "", 230, 24)
-    frame.dungeon:SetPoint("LEFT", frame.recruit, "RIGHT", 8, 0)
-    frame.dungeon:SetScript("OnClick", function(self)
+    -- recruiting bar (Groups tab)
+    local rb = CreateFrame("Frame", nil, frame)
+    rb:SetPoint("TOPLEFT", 12, -78)
+    rb:SetPoint("TOPRIGHT", -12, -78)
+    rb:SetHeight(68)
+    softBg(rb, 0.04)
+    frame.recruitBar = rb
+    rb.recruit = flat(rb, "", 120, 24, "soft")
+    rb.recruit:SetPoint("TOPLEFT", 8, -6)
+    rb.recruit:SetScript("OnClick", function() ns.SetRecruiting(not ns.db.recruiting) end)
+    tooltip(rb.recruit, { "Recruiting", "While on, whispers that look like LFG replies land in this tab, best match on top." })
+    rb.dungeon = flat(rb, "", 220, 24, "soft")
+    rb.dungeon:SetPoint("LEFT", rb.recruit, "RIGHT", 6, 0)
+    rb.dungeon:SetScript("OnClick", function(self)
         local items = {}
         for i, d in ipairs(ns.DUNGEONS) do
             local t = d.lo and ("%s |cff888888%d-%d|r"):format(d.name, d.lo, d.hi) or "Custom level range..."
@@ -841,53 +980,29 @@ local function build()
         end
         showPopup(self, items, 2)
     end)
-    tooltip(frame.dungeon, { "Dungeon", "Sets the enemy level range used for level fit and the XP check.",
-        "Ranges are approximate - pick Custom to type your own." })
-
-    frame.customLo = editbox(frame, 26, true)
-    frame.customLo:SetPoint("LEFT", frame.dungeon, "RIGHT", 12, 0)
-    frame.customDash = label(frame, "GameFontHighlight", "-")
-    frame.customDash:SetPoint("LEFT", frame.customLo, "RIGHT", 2, 0)
-    frame.customHi = editbox(frame, 26, true)
-    frame.customHi:SetPoint("LEFT", frame.customDash, "RIGHT", 8, 0)
-    frame.customLo:SetScript("OnShow", function(self) self:SetText(ns.db.customLo) end)
-    frame.customHi:SetScript("OnShow", function(self) self:SetText(ns.db.customHi) end)
-    frame.customLo:SetScript("OnTextChanged", function(self, user)
-        local v = tonumber(self:GetText()); if user and v and v > 0 then ns.db.customLo = v; ns.Resort() end end)
-    frame.customHi:SetScript("OnTextChanged", function(self, user)
-        local v = tonumber(self:GetText()); if user and v and v > 0 then ns.db.customHi = v; ns.Resort() end end)
-
-    -- Row 2: needs + post
-    frame.needText = {}
-    local x = 12
-    local needL = label(frame, "GameFontNormalSmall", "Need:")
-    needL:SetPoint("TOPLEFT", x, -76)
-    x = x + 40
-    for _, role in ipairs(ns.ROLES) do
-        local ic = roleIcon(frame, role, 20)
-        ic:SetPoint("TOPLEFT", x, -71)
-        local minus = button(frame, "-", 20, 20)
-        minus:SetPoint("LEFT", ic, "RIGHT", 2, 0)
-        local val = label(frame, "GameFontHighlight", "0")
-        val:SetPoint("LEFT", minus, "RIGHT", 4, 0)
-        val:SetWidth(14)
-        local plus = button(frame, "+", 20, 20)
-        plus:SetPoint("LEFT", val, "RIGHT", 4, 0)
-        minus:SetScript("OnClick", function() ns.db.need[role] = math.max(0, (ns.db.need[role] or 0) - 1); ns.SaveNeeds(); ns.Resort() end)
-        plus:SetScript("OnClick", function() ns.db.need[role] = math.min(9, (ns.db.need[role] or 0) + 1); ns.SaveNeeds(); ns.Resort() end)
-        frame.needText[role] = val
-        x = x + 96
+    tooltip(rb.dungeon, { "Dungeon", "Sets the level range used for level fit and the XP check.", "Ranges are approximate - pick Custom to type your own." })
+    local function numBox(parent)
+        local e = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        e:SetSize(26, 20); e:SetAutoFocus(false); e:SetNumeric(true); e:SetMaxLetters(2)
+        e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        e:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        return e
     end
-
-    frame.post = button(frame, "Post LFG", 80, 24)
-    frame.post:SetPoint("TOPLEFT", x + 6, -69)
-    frame.post:SetScript("OnClick", function() ns.Post() end)
-    tooltip(frame.post, { "Post LFG", "Sends the post below to the chosen channel once, and turns recruiting on.",
-        "One click = one message (30s cooldown)." })
-
-    frame.channel = button(frame, "in: ?", 140, 24)
-    frame.channel:SetPoint("LEFT", frame.post, "RIGHT", 4, 0)
-    frame.channel:SetScript("OnClick", function(self)
+    rb.customLo = numBox(rb)
+    rb.customLo:SetPoint("LEFT", rb.dungeon, "RIGHT", 12, 0)
+    rb.customDash = label(rb, "GameFontHighlight", "-")
+    rb.customDash:SetPoint("LEFT", rb.customLo, "RIGHT", 2, 0)
+    rb.customHi = numBox(rb)
+    rb.customHi:SetPoint("LEFT", rb.customDash, "RIGHT", 8, 0)
+    rb.customLo:SetScript("OnShow", function(self) self:SetText(ns.db.customLo) end)
+    rb.customHi:SetScript("OnShow", function(self) self:SetText(ns.db.customHi) end)
+    rb.customLo:SetScript("OnTextChanged", function(self, user)
+        local v = tonumber(self:GetText()); if user and v and v > 0 then ns.db.customLo = v; ns.Resort() end end)
+    rb.customHi:SetScript("OnTextChanged", function(self, user)
+        local v = tonumber(self:GetText()); if user and v and v > 0 then ns.db.customHi = v; ns.Resort() end end)
+    rb.channel = flat(rb, "in: ?", 140, 24, "soft")
+    rb.channel:SetPoint("TOPRIGHT", -8, -6)
+    rb.channel:SetScript("OnClick", function(self)
         local items = {}
         for _, c in ipairs(ns.Channels()) do
             items[#items + 1] = { text = c.id .. ". " .. c.name, func = function() ns.db.channel = c.name; refresh() end }
@@ -895,58 +1010,77 @@ local function build()
         if #items == 0 then items[1] = { text = "No channels joined", func = function() end } end
         showPopup(self, items, 1)
     end)
+    rb.post = flat(rb, "Post LFG", 84, 24, "primary")
+    rb.post:SetPoint("RIGHT", rb.channel, "LEFT", -6, 0)
+    rb.post:SetScript("OnClick", function() ns.Post() end)
+    tooltip(rb.post, function()
+        local p = ns.BuildPost()
+        return { "Post LFG", p or "Set what you need first.", "One click = one message (30s cooldown). Turns recruiting on." }
+    end)
 
-    local auto = button(frame, "Auto", 48, 24)
-    auto:SetPoint("LEFT", frame.channel, "RIGHT", 4, 0)
-    auto:SetScript("OnClick", function() ns.AutoFillNeeds() end)
-    tooltip(auto, { "Auto-fill", "Fills the open spots in a 5-player group: 1 tank, 1 healer, the rest DPS, minus the roles already in your group.",
-        "Set how you count yourself in Options." })
-
-    frame.preview = label(frame, "GameFontHighlightSmall")
-    frame.preview:SetPoint("TOPLEFT", 14, -102)
-    frame.preview:SetWidth(W - 28)
-    frame.preview:SetJustifyH("LEFT")
-    frame.preview:SetWordWrap(false)
-
-    frame.xp = label(frame, "GameFontHighlightSmall")
-    frame.xp:SetPoint("TOPLEFT", 14, -120)
-    frame.xp:SetWidth(W - 28)
-    frame.xp:SetJustifyH("LEFT")
-    frame.xp:SetWordWrap(false)
-
-    -- column headers
-    local hdr = { { "Applicant", 46 }, { "Level", 188 }, { "Role", 248 }, { "Last message", 318 }, { "Age", 442 } }
-    for _, h in ipairs(hdr) do
-        local fs = label(frame, "GameFontDisableSmall", h[1])
-        fs:SetPoint("TOPLEFT", h[2], -138)
+    rb.needText = {}
+    local needL = label(rb, "GameFontNormalSmall", "Need:")
+    needL:SetPoint("TOPLEFT", 10, -44)
+    local nx = 50
+    for _, role in ipairs(ns.ROLES) do
+        local ic = roleIcon(rb, role, 18)
+        ic:SetPoint("TOPLEFT", nx, -39)
+        local minus = flat(rb, "-", 18, 18, "soft")
+        minus:SetPoint("LEFT", ic, "RIGHT", 3, 0)
+        local val = label(rb, "GameFontHighlight", "0")
+        val:SetPoint("LEFT", minus, "RIGHT", 4, 0)
+        val:SetWidth(14)
+        local plus = flat(rb, "+", 18, 18, "soft")
+        plus:SetPoint("LEFT", val, "RIGHT", 4, 0)
+        minus:SetScript("OnClick", function() ns.db.need[role] = math.max(0, (ns.db.need[role] or 0) - 1); ns.SaveNeeds(); ns.Resort() end)
+        plus:SetScript("OnClick", function() ns.db.need[role] = math.min(9, (ns.db.need[role] or 0) + 1); ns.SaveNeeds(); ns.Resort() end)
+        rb.needText[role] = val
+        nx = nx + 90
     end
+    local auto = flat(rb, "Auto", 50, 20, "soft")
+    auto:SetPoint("TOPLEFT", nx + 4, -38)
+    auto:SetScript("OnClick", function() ns.AutoFillNeeds() end)
+    tooltip(auto, { "Auto-fill", "Fills the open spots in a 5-player group: 1 tank, 1 healer, the rest DPS, minus who's already in your group.", "Set how you count yourself in Options." })
+    rb.xp = label(rb, "GameFontHighlightSmall")
+    rb.xp:SetPoint("LEFT", auto, "RIGHT", 14, 0)
+    rb.xp:SetPoint("RIGHT", rb, "RIGHT", -10, 0)
+    rb.xp:SetJustifyH("LEFT")
+    rb.xp:SetWordWrap(false)
 
-    -- list
-    local list = CreateFrame("Frame", nil, frame)
-    list:SetPoint("TOPLEFT", 0, -152)
-    list:SetSize(W, ROWS * ROW_H)
+    -- body: list (left) + conversation (right)
+    local body = CreateFrame("Frame", nil, frame)
+    frame.body = body
+    body:SetPoint("TOPLEFT", 12, -80)
+    body:SetPoint("BOTTOMRIGHT", -12, 14)
+
+    local list = CreateFrame("Frame", nil, body)
+    list:SetPoint("TOPLEFT", 0, 0)
+    list:SetPoint("BOTTOMLEFT", 0, 0)
+    list:SetWidth(LIST_W + 12)
+    softBg(list, 0.02)
     list:EnableMouseWheel(true)
-    list:SetScript("OnMouseWheel", function(_, delta) offset = offset - delta; refresh() end)
-    for i = 1, ROWS do rows[i] = makeRow(list, i) end
+    list:SetScript("OnMouseWheel", function(_, delta) listOffset = listOffset - delta; refresh() end)
+    for i = 1, MAXROWS do listRows[i] = makeListRow(list, i) end
+    frame.listEmpty = label(list, "GameFontDisable")
+    frame.listEmpty:SetPoint("CENTER", 0, 20)
+    frame.listEmpty:SetWidth(LIST_W - 30)
 
-    -- Scroll indicator on the right edge of the list (shown only when needed)
+    -- slim scroll indicator for the list
     local sb = CreateFrame("Frame", nil, list)
-    sb:SetPoint("TOPRIGHT", list, "TOPRIGHT", -4, 0)
-    sb:SetSize(8, ROWS * ROW_H)
+    sb:SetPoint("TOPRIGHT", list, "TOPRIGHT", -1, 0)
+    sb:SetSize(10, 300)
     local function arrow(dir)
         local b = CreateFrame("Button", nil, sb)
         b:SetSize(12, 12)
         b.tex = b:CreateTexture(nil, "ARTWORK")
         b.tex:SetAllPoints()
         b.tex:SetTexture(dir == "up" and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up")
-        b:SetScript("OnClick", function() offset = offset + (dir == "up" and -1 or 1); refresh() end)
+        b:SetScript("OnClick", function() listOffset = listOffset + (dir == "up" and -1 or 1); refresh() end)
         tooltip(b, { dir == "up" and "Scroll up" or "Scroll down", "Or use your mouse wheel over the list." })
         return b
     end
-    sb.up = arrow("up")
-    sb.up:SetPoint("TOP", sb, "TOP", 0, 2)
-    sb.down = arrow("down")
-    sb.down:SetPoint("BOTTOM", sb, "BOTTOM", 0, -2)
+    sb.up = arrow("up"); sb.up:SetPoint("TOP", sb, "TOP", 0, 2)
+    sb.down = arrow("down"); sb.down:SetPoint("BOTTOM", sb, "BOTTOM", 0, -2)
     sb.track = sb:CreateTexture(nil, "BACKGROUND")
     sb.track:SetColorTexture(1, 1, 1, 0.08)
     sb.track:SetWidth(4)
@@ -956,33 +1090,136 @@ local function build()
     sb.thumb:SetColorTexture(0.55, 0.72, 0.9, 0.9)
     sb.thumb:SetWidth(4)
     sb:Hide()
-    frame.scrollInd = sb
-    frame.empty = label(list, "GameFontDisable")
-    frame.empty:SetPoint("CENTER", 0, 20)
-    frame.empty:SetWidth(W - 80)
+    frame.listInd = sb
 
-    -- footer
-    frame.count = label(frame, "GameFontHighlightSmall")
-    frame.count:SetPoint("BOTTOMLEFT", 14, 14)
-    frame.more = label(frame, "GameFontDisableSmall")
-    frame.more:SetPoint("LEFT", frame.count, "RIGHT", 12, 0)
+    -- conversation pane
+    local p = CreateFrame("Frame", nil, body)
+    frame.pane = p
+    p:SetPoint("TOPLEFT", list, "TOPRIGHT", 10, 0)
+    p:SetPoint("BOTTOMRIGHT", 0, 0)
+    softBg(p, 0.03)
+    p.empty = label(p, "GameFontDisable")
+    p.empty:SetPoint("CENTER", 0, 10)
+    p.empty:SetWidth(360)
+    p.content = CreateFrame("Frame", nil, p)
+    p.content:SetAllPoints()
+    local c = p.content
 
-    local optBtn = button(frame, "Options", 70, 22)
-    optBtn:SetPoint("BOTTOMRIGHT", -12, 10)
-    optBtn:SetScript("OnClick", function() ns.ToggleOptions() end)
-    local clear = button(frame, "Clear", 60, 22)
-    clear:SetPoint("RIGHT", optBtn, "LEFT", -4, 0)
-    clear:SetScript("OnClick", function() ns.ClearAll() end)
-    tooltip(clear, { "Clear", "Removes every applicant from the list." })
+    p.icon = c:CreateTexture(nil, "ARTWORK")
+    p.icon:SetSize(30, 30)
+    p.icon:SetPoint("TOPLEFT", 12, -10)
+    p.name = label(c, "GameFontNormalLarge")
+    p.name:SetPoint("TOPLEFT", 52, -10)
+    p.sub = label(c, "GameFontDisableSmall")
+    p.sub:SetPoint("TOPLEFT", 52, -30)
+    p.sub:SetWidth(300)
+    p.sub:SetJustifyH("LEFT")
+    p.sub:SetWordWrap(false)
+
+    p.remove = flat(c, "x", 24, 22, "soft")
+    p.remove:SetPoint("TOPRIGHT", -10, -12)
+    p.remove:SetScript("OnClick", function() ns.RemoveConversation(ns.applicants[selectedKey or ""]) end)
+    tooltip(p.remove, { "Remove conversation", "Takes it out of Party Mail. No message is sent." })
+    p.who = flat(c, "Who", 44, 22, "soft")
+    p.who:SetPoint("RIGHT", p.remove, "LEFT", -6, 0)
+    p.who:SetScript("OnClick", function() local a = ns.applicants[selectedKey or ""]; if a then ns.WhoLookup(a) end end)
+    tooltip(p.who, { "Look up level", "Runs a /who for this player to confirm their level and class." })
+    p.invite = flat(c, "Invite", 86, 22, "good")
+    p.invite:SetPoint("RIGHT", p.who, "LEFT", -6, 0)
+    p.invite:SetScript("OnClick", function() local a = ns.applicants[selectedKey or ""]; if a then ns.Invite(a) end end)
+    tooltip(p.invite, function()
+        return { "Invite", ns.db.inviteReply and "Invites them and sends your first quick reply." or "Invites them to your group." }
+    end)
+    p.roles = {}
+    local prev = p.invite
+    for k = #ns.ROLES, 1, -1 do
+        local role = ns.ROLES[k]
+        local rbtn = CreateFrame("Button", nil, c)
+        rbtn:SetSize(20, 20)
+        rbtn:SetPoint("RIGHT", prev, "LEFT", -4, 0)
+        rbtn.tex = roleIcon(rbtn, role, 20)
+        rbtn.tex:SetAllPoints()
+        rbtn:SetScript("OnClick", function() local a = ns.applicants[selectedKey or ""]; if a then ns.SetRole(a, role) end end)
+        tooltip(rbtn, { "Set role: " .. ns.ROLE_LABEL[role] })
+        p.roles[role] = rbtn
+        prev = rbtn
+    end
+    local line = c:CreateTexture(nil, "ARTWORK")
+    line:SetColorTexture(1, 1, 1, 0.08)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 10, -50)
+    line:SetPoint("TOPRIGHT", -10, -50)
+
+    -- messages
+    local ts = CreateFrame("ScrollFrame", nil, c)
+    ts:SetPoint("TOPLEFT", 0, -54)
+    ts:SetPoint("BOTTOMRIGHT", 0, 48)
+    local tc = CreateFrame("Frame", nil, ts)
+    tc:SetSize(W - LIST_W - 46, 10)
+    ts:SetScrollChild(tc)
+    ts:EnableMouseWheel(true)
+    ts:SetScript("OnMouseWheel", function(self, delta)
+        local v = math.max(0, math.min(frame.threadMax or 0, self:GetVerticalScroll() - delta * 40))
+        self:SetVerticalScroll(v)
+        frame.threadStick = v >= (frame.threadMax or 0) - 2 -- follow new messages only when at the bottom
+    end)
+    frame.threadScroll, frame.threadChild = ts, tc
+
+    -- reply bar
+    local reply = CreateFrame("EditBox", nil, c)
+    reply:SetHeight(30)
+    reply:SetPoint("BOTTOMLEFT", 10, 10)
+    reply:SetPoint("BOTTOMRIGHT", -146, 10)
+    reply:SetAutoFocus(false)
+    reply:SetMaxLetters(255)
+    if ChatFontNormal then reply:SetFontObject(ChatFontNormal) end
+    reply:SetTextInsets(10, 10, 0, 0)
+    local rbg = reply:CreateTexture(nil, "BACKGROUND")
+    rbg:SetAllPoints()
+    rbg:SetColorTexture(0, 0, 0, 0.45)
+    reply.hint = label(reply, "GameFontDisable", "Write a reply...")
+    reply.hint:SetPoint("LEFT", 10, 0)
+    reply:SetScript("OnTextChanged", function(self) self.hint:SetShown(self:GetText() == "") end)
+    reply:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    local function send()
+        local a = ns.applicants[selectedKey or ""]
+        local text = reply:GetText()
+        if a and text and text ~= "" then
+            ns.SendReply(a, text)
+            reply:SetText("")
+            frame.threadStick = true
+        end
+    end
+    reply:SetScript("OnEnterPressed", send)
+    frame.reply = reply
+    local sendB = flat(c, "Send", 64, 30, "primary")
+    sendB:SetPoint("BOTTOMRIGHT", -10, 10)
+    sendB:SetScript("OnClick", send)
+    local quick = flat(c, "Quick", 64, 30, "soft")
+    quick:SetPoint("RIGHT", sendB, "LEFT", -6, 0)
+    quick:SetScript("OnClick", function(self)
+        local a = ns.applicants[selectedKey or ""]
+        if not a then return end
+        local items = {}
+        for idx, tpl in ipairs(ns.db.templates) do
+            if tpl ~= "" then items[#items + 1] = { text = ns.FillTemplate(tpl, a), func = function() ns.Reply(a, idx) end } end
+        end
+        showPopup(self, items, 1)
+    end)
+    tooltip(quick, { "Quick replies", "Send one of your saved replies (edit them in Options)." })
+
+    addSizeControls(frame, close, "scale", W)
 
     frame:SetScript("OnShow", function()
+        if frame.fade then frame.fade:Play() end
+        frame.threadStick = true
         refresh()
         if C_Timer and not frame.ticker then frame.ticker = C_Timer.NewTicker(5, refresh) end
     end)
     frame:SetScript("OnHide", function()
         hidePopup()
         if frame.ticker then frame.ticker:Cancel(); frame.ticker = nil end
-        ns.MarkAllSeen()
+        if frame.reply then frame.reply:ClearFocus() end
     end)
 end
 
@@ -1002,7 +1239,7 @@ function ns.Toggle()
 end
 
 ------------------------------------------------------------------------
--- Minimap button with a "new applicants" badge
+-- Minimap button with an unread badge
 ------------------------------------------------------------------------
 local mm
 local function placeMinimap()
@@ -1053,8 +1290,8 @@ local function buildMinimap()
     tooltip(mm, function()
         return { "Party Mail",
             ns.db.recruiting and "|cff40ff60Recruiting|r" or "|cffaaaaaaNot recruiting|r",
-            ("%d applicants, %d new"):format(#ns.order, ns.unseen),
-            "Left-click: open   Right-click: recruiting on/off   Drag: move" }
+            ("%d conversations, %d unread"):format(#ns.order, ns.unseen),
+            "Left-click: open   Right-click: LFG recruiting on/off   Drag: move" }
     end)
     placeMinimap()
 end
@@ -1076,7 +1313,10 @@ function ns.InitUI()
         ns.UpdateMinimap()
     end
     ns.OnNewApplicant = function(app, needed)
-        if ns.db.autoOpen and (not frame or not frame:IsShown()) then ns.Show() end
+        if ns.db.autoOpen and needed and ns.db.recruiting and (not frame or not frame:IsShown()) then
+            ns.db.tab = "group"
+            ns.Show()
+        end
     end
     ns.UpdateMinimap()
 end

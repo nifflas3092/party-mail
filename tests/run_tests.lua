@@ -46,7 +46,7 @@ check(filters and filters.CHAT_MSG_WHISPER, "chat filter registered")
 
 -- Whispers ignored while not recruiting
 fire("CHAT_MSG_WHISPER", "inv", "Random Guy", "", "", "", "", 0, 0, "", 0, 1, "Player-1-X")
-check(#ns.order == 0, "ignored when not recruiting")
+check(ns.applicants["random guy"] and ns.applicants["random guy"].category == "other", "not recruiting: goes to Everyone else")
 
 ns.db.dungeon = 5 -- Shadowfang Keep 20-26
 ns.db.need = { TANK = 1, HEALER = 1, DAMAGER = 1 }
@@ -57,16 +57,16 @@ fire("CHAT_MSG_WHISPER", "inv", "Thalric Ashvale", "", "", "", "", 0, 0, "", 0, 
 advance(3)
 fire("CHAT_MSG_WHISPER", "can heal, 23", "Mirabel Dawnsong", "", "", "", "", 0, 0, "", 0, 3, "Player-1-B") -- priest via GUID
 fire("CHAT_MSG_WHISPER", "gm hi", "Gm Person", "", "", "", "GM", 0, 0, "", 0, 4, "Player-1-G")
-check(#ns.order == 3, "three applicants (GM ignored), got " .. #ns.order)
+check(#ns.List("group") == 3 and #ns.order == 5, "three in Groups, five conversations total, got " .. #ns.List("group") .. "/" .. #ns.order)
 local a = ns.applicants["thalric ashvale"]
 check(a.class == "WARRIOR", "class from GUID")
 local m = ns.applicants["mirabel dawnsong"]
 check(m.role == "HEALER" and m.level == 23, "priest healer lvl 23")
-check(ns.order[3].name == "Orsk Bloodmane", "XP-killer rogue sorted last, got " .. ns.order[3].name)
-check(ns.unseen == 3, "3 unseen")
+local gl = ns.List("group"); check(gl[3].name == "Orsk Bloodmane", "XP-killer rogue sorted last in Groups, got " .. gl[3].name)
+check(ns.unseen == ns.Unread("group") + ns.Unread("other") + ns.Unread("trade") + ns.Unread("friends") and ns.Unread("group") >= 2, "unread counts add up: group " .. ns.Unread("group") .. " total " .. ns.unseen)
 -- second whisper from same person merges
 fire("CHAT_MSG_WHISPER", "prot spec btw, lvl 24", "Thalric Ashvale", "", "", "", "", 0, 0, "", 0, 5, "Player-1-A")
-check(#ns.order == 3 and #a.messages == 2 and a.role == "TANK" and a.level == 24, "merged second whisper")
+check(#ns.List("group") == 3 and #a.messages == 2 and a.role == "TANK" and a.level == 24, "merged second whisper")
 
 -- quiet filter
 ns.db.quiet = true
@@ -99,12 +99,12 @@ party.party3 = { guid = "Player-1-Z", level = 40, name = "Big Friend" }
 local st, who = ns.PartyXP(); check(st == "none" and who == "Big Friend", "party xp warns about lvl 40")
 -- whispers from group members are ignored
 fire("CHAT_MSG_WHISPER", "omw", "Big Friend", "", "", "", "", 0, 0, "", 0, 9, "Player-1-Z")
-check(ns.applicants["big friend"] == nil, "group member whisper ignored")
+check(ns.applicants["big friend"] and ns.applicants["big friend"].category ~= "group", "group member whisper is not an applicant")
 
 -- UI exercise: refresh, options, popups, demo, slash
 ns.Refresh()
 SlashCmdList.PARTYMAIL("help"); SlashCmdList.PARTYMAIL("clear"); check(#ns.order == 0, "clear")
-SlashCmdList.PARTYMAIL("demo"); check(#ns.order == 6, "demo adds 6")
+SlashCmdList.PARTYMAIL("demo"); check(#ns.List("group") == 6 and #ns.order == 9 and #ns.List("friends") == 1 and #ns.List("trade") == 1 and #ns.List("other") == 1, "demo fills every tab")
 SlashCmdList.PARTYMAIL(""); SlashCmdList.PARTYMAIL(""); -- toggle hide/show
 -- click every button script we can find
 local clicked = 0
@@ -123,13 +123,13 @@ check(ns.LooksLikeApplicant("inv pls") and ns.LooksLikeApplicant("+") and ns.Loo
 check(not ns.LooksLikeApplicant("hey are you coming to the guild event tonight?"), "chatter is not an applicant")
 ns.db.smartFilter = true; ns.db.recruiting = true
 fire("CHAT_MSG_WHISPER", "hey wanna trade some cloth", "Chatty Person", "", "", "", "", 0, 0, "", 0, 20, "Player-1-Q")
-check(ns.applicants["chatty person"] == nil, "smart filter drops chatter")
+check(ns.applicants["chatty person"].category == "trade", "trade chatter goes to Trade")
 fire("CHAT_MSG_WHISPER", "+", "Plus Person", "", "", "", "", 0, 0, "", 0, 21, "Player-1-P")
 check(ns.applicants["plus person"] ~= nil, "smart filter keeps +")
 ns.db.smartFilter = false
 C_FriendList.IsFriend = function(g) return g == "Player-1-F" end
 fire("CHAT_MSG_WHISPER", "inv", "My Friend", "", "", "", "", 0, 0, "", 0, 22, "Player-1-F")
-check(ns.applicants["my friend"] == nil, "friends ignored")
+check(ns.applicants["my friend"].category == "friends", "friends go to Friends & Guild")
 ns.ToggleOptions(); ns.db.advancedOpen = true; PartyMailOptionsFrame:Hide(); PartyMailOptionsFrame:Show()
 ns.ResetWindows(); check(ns.db.scale == 1 and ns.db.optScale == 1, "reset windows")
 -- per-dungeon needs + auto fill
@@ -164,6 +164,20 @@ ns.db.generalOpen = true; ns.db.advancedOpen = true; PartyMailOptionsFrame.layou
 check(PartyMailOptionsFrame:GetHeight() <= 660, "options capped to screen: " .. PartyMailOptionsFrame:GetHeight())
 ns.db.generalOpen = false; ns.db.advancedOpen = false; PartyMailOptionsFrame.layout()
 check(PartyMailOptionsFrame:GetHeight() < 200, "both collapsed is small: " .. PartyMailOptionsFrame:GetHeight())
+-- social inbox
+ns.ClearAll()
+fire("CHAT_MSG_WHISPER", "WTS 20 copper bars 5g each", "Trader Joe", "", "", "", "", 0, 0, "", 0, 40, "Player-1-T")
+check(ns.applicants["trader joe"].category == "trade", "WTS goes to Trade")
+fire("CHAT_MSG_WHISPER_INFORM", "how much for all?", "Trader Joe", "", "", "", "", 0, 0, "", 0, 41, "Player-1-T")
+local tj = ns.applicants["trader joe"]
+check(#tj.messages == 2 and tj.messages[2].dir == "out", "outgoing whisper recorded in the conversation")
+fire("CHAT_MSG_WHISPER_INFORM", "hey there", "New Person", "", "", "", "", 0, 0, "", 0, 42, "Player-1-N")
+check(ns.applicants["new person"] and ns.applicants["new person"].category == "other" and (ns.applicants["new person"].unread or 0) == 0, "whispering someone first starts a conversation")
+local before = #sent; ns.SendReply(tj, "  deal!  "); check(sent[before+1] == "WHISPER:Trader Joe:deal!", "reply box sends a trimmed whisper: " .. tostring(sent[before+1]))
+ns.SendReply(tj, "   "); check(#sent == before + 1, "empty reply not sent")
+ns.SetTab("trade"); ns.Show(); check(ns.Unread("trade") == 0, "viewing a tab marks the open conversation read")
+ns.SetTab("all")
+check(ns.IsTrade("can you make me a bracer?") and ns.IsTrade("50g?") and not ns.IsTrade("hello friend"), "trade detection")
 -- expiry
-advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
+fire("CHAT_MSG_WHISPER", "hey whats up", "Old Pal", "", "", "", "", 0, 0, "", 0, 99, "Player-1-OP"); advance(60 * 30); ns.Resort(); check(#ns.List("group") == 0, "LFG applicants expire after silence"); check(#ns.order > 0, "social conversations stay")
 print(("\n%d passed, %d failed"):format(passes, fails))

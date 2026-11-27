@@ -211,12 +211,46 @@ function ns.Score(app)
     return s + (app.first or 0) / 1e9 * -1 -- earlier applicants win ties
 end
 
+ns.TABS = { "all", "friends", "group", "trade", "other" }
+ns.TAB_LABEL = { all = "All", friends = "Friends & Guild", group = "Groups", trade = "Trade", other = "Everyone else" }
+
+-- Conversations for one tab. Groups sort by best applicant; everything else by most recent.
+function ns.List(tab)
+    local out = {}
+    for _, app in pairs(ns.applicants) do
+        if tab == "all" or app.category == tab then out[#out + 1] = app end
+    end
+    if tab == "group" then
+        table.sort(out, function(a, b) return (a.score or 0) > (b.score or 0) end)
+    else
+        table.sort(out, function(a, b) return (a.last or 0) > (b.last or 0) end)
+    end
+    return out
+end
+
+function ns.Unread(tab)
+    local n = 0
+    for _, app in pairs(ns.applicants) do
+        if (tab == "all" or app.category == tab) then n = n + (app.unread or 0) end
+    end
+    return n
+end
+
+function ns.MarkRead(app)
+    if app and (app.unread or 0) > 0 then
+        app.unread = 0
+        if app.status == "new" then app.status = "seen" end
+        ns.Resort()
+    end
+end
+
 function ns.Resort()
     wipe(ns.order)
     local expire = (ns.db.expireMin or 20) * 60
     local t = now()
     for k, app in pairs(ns.applicants) do
-        if app.status ~= "joined" and t - (app.last or t) > expire then
+        -- Only LFG applicants expire; social conversations stay for the session.
+        if app.category == "group" and app.status ~= "joined" and t - (app.last or t) > expire then
             ns.applicants[k] = nil
         else
             app.score = ns.Score(app)
@@ -224,8 +258,7 @@ function ns.Resort()
         end
     end
     table.sort(ns.order, function(a, b) return a.score > b.score end)
-    ns.unseen = 0
-    for _, app in ipairs(ns.order) do if app.status == "new" then ns.unseen = ns.unseen + 1 end end
+    ns.unseen = ns.Unread("all")
     if ns.OnChanged then ns.OnChanged() end
 end
 
@@ -284,24 +317,75 @@ local function learnFromGUID(app)
     end
 end
 
-function ns.AddWhisper(sender, msg, guid)
-    if not sender or sender == "" then return end
+-- Trade talk: buying, selling, crafting.
+local TRADE_WORDS = { wts = true, wtb = true, wtt = true, buy = true, buying = true, sell = true, selling = true,
+    sold = true, price = true, gold = true, cod = true, craft = true, crafting = true, crafter = true,
+    enchant = true, enchanting = true, mats = true, tip = true, ah = true, offer = true, trade = true,
+    trading = true, pay = true, cost = true, cheap = true, stack = true, stacks = true, g = true, ["each"] = true }
+function ns.IsTrade(text)
+    if type(text) ~= "string" then return false end
+    local t = text:lower()
+    if t:find("how much", 1, true) or t:find("can you make", 1, true) or t:find("%d+%s*g%f[%W]") then return true end
+    for tok in t:gmatch("[^%s%p]+") do if TRADE_WORDS[tok] then return true end end
+    return false
+end
+
+local function isFriendGUID(guid)
+    if not guid or isSecret(guid) then return false end
+    return (C_FriendList and C_FriendList.IsFriend and C_FriendList.IsFriend(guid))
+        or (IsGuildMember and IsGuildMember(guid)) or false
+end
+
+-- Which tab a conversation belongs in.
+function ns.Classify(app, text, inGroup)
+    if app.isFriend then return "friends" end
+    if app.category == "group" then return "group" end
+    if ns.db.recruiting and not inGroup and text then
+        if (not ns.db.smartFilter or ns.LooksLikeApplicant(text)) and not ns.IsTrade(text) then return "group" end
+    end
+    if text and ns.IsTrade(text) then return "trade" end
+    return app.category or "other"
+end
+
+local function getConversation(sender, guid)
     local key = keyFor(sender)
     local t = now()
     local app = ns.applicants[key]
     local isNew = not app
     if isNew then
-        app = { name = sender, key = key, first = t, messages = {}, statedRoles = {}, status = "new" }
+        app = { name = sender, key = key, first = t, last = t, messages = {}, statedRoles = {}, status = "new", unread = 0 }
         ns.applicants[key] = app
     end
-    app.last = t
     if guid and not isSecret(guid) then app.guid = guid end
-    if app.status == "seen" then app.status = "new" end
+    if isFriendGUID(app.guid) then app.isFriend = true end
+    return app, isNew
+end
+
+-- dir: "in" (they whispered you) or "out" (you whispered them)
+function ns.AddWhisper(sender, msg, guid, dir)
+    if not sender or sender == "" then return end
+    dir = dir or "in"
+    local app, isNew = getConversation(sender, guid)
+    local t = now()
+    app.last = t
 
     local text = msg
     if isSecret(msg) then text = nil end
-    table.insert(app.messages, { t = t, text = text or "(message hidden by the game)" })
-    if #app.messages > 8 then table.remove(app.messages, 1) end
+    table.insert(app.messages, { t = t, text = text or "(message hidden by the game)", dir = dir })
+    if #app.messages > 60 then table.remove(app.messages, 1) end
+
+    if dir == "out" then
+        app.category = app.category or (app.isFriend and "friends") or (text and ns.IsTrade(text) and "trade") or "other"
+        if app.status == "new" then app.status = "seen" end
+        ns.Resort()
+        return app
+    end
+
+    local inGroup = app.guid and groupGUIDs()[app.guid] and true or false
+    app.category = ns.Classify(app, text, inGroup)
+    if app.status == "seen" then app.status = "new" end
+    app.unread = (app.unread or 0) + 1
+    if ns.IsViewing and ns.IsViewing(app) then app.unread = 0 end
 
     learnFromGUID(app)
     if text then
@@ -314,7 +398,7 @@ function ns.AddWhisper(sender, msg, guid)
     ns.Resort()
 
     if isNew then
-        local needed = app.role and (ns.db.need[app.role] or 0) > 0
+        local needed = app.category == "group"
         if ns.db.flash and FlashClientIcon then FlashClientIcon() end
         if ns.db.sound and PlaySound then
             PlaySound((SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081)
@@ -358,6 +442,16 @@ end
 local function sendChat(text, chatType, target)
     local fn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
     if fn then fn(text, chatType, nil, target) end
+end
+
+-- Send a whisper typed in Party Mail's reply box (runs on the player's Enter / Send click).
+function ns.SendReply(app, text)
+    if not app or not text then return end
+    text = text:gsub("^%s+", ""):gsub("%s+$", "")
+    if text == "" then return end
+    ns.lastRepliedTo = keyFor(app.name)
+    sendChat(text, "WHISPER", app.name)
+    ns.MarkRead(app)
 end
 
 function ns.Invite(app)
@@ -462,6 +556,7 @@ local function onRoster()
     local t = now()
     local changed = false
     for _, app in pairs(ns.applicants) do
+      if app.category == "group" then
         if app.status == "joined" and app.guid and not guids[app.guid] then
             -- They were in the group and now they're not.
             app.status = "left"
@@ -480,6 +575,7 @@ local function onRoster()
             end
             changed = true
         end
+      end
     end
     if changed then
         local remaining = 0
@@ -682,15 +778,9 @@ end
 -- Chat filter (Quiet mode): keep applicant whispers out of the chat window
 ------------------------------------------------------------------------
 local function whisperFilter(_, event, msg, sender)
-    if not (ns.db and ns.db.recruiting and ns.db.quiet) then return false end
+    if not (ns.db and ns.db.quiet) then return false end
     if isSecret(sender) then return false end
-    local key = keyFor(sender)
-    if event == "CHAT_MSG_WHISPER" then
-        return ns.applicants[key] ~= nil
-    elseif event == "CHAT_MSG_WHISPER_INFORM" then
-        if ns.lastRepliedTo == key then ns.lastRepliedTo = nil; return true end
-    end
-    return false
+    return ns.applicants[keyFor(sender)] ~= nil
 end
 
 local function addFilter(event, fn)
@@ -713,6 +803,7 @@ PartyMail:SetScript("OnEvent", function(self, event, ...)
         ns.db = PartyMailDB
         self:UnregisterEvent("ADDON_LOADED")
         self:RegisterEvent("CHAT_MSG_WHISPER")
+        self:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
         self:RegisterEvent("GROUP_ROSTER_UPDATE")
         self:RegisterEvent("WHO_LIST_UPDATE")
         self:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -721,18 +812,15 @@ PartyMail:SetScript("OnEvent", function(self, event, ...)
         addFilter("CHAT_MSG_WHISPER_INFORM", whisperFilter)
         if ns.InitUI then ns.InitUI() end
     elseif event == "CHAT_MSG_WHISPER" then
-        if not ns.db.recruiting then return end
         local msg, sender, _, _, _, flags, _, _, _, _, _, guid = ...
         if isSecret(sender) or not sender then return end
-        if flags == "GM" or flags == "DEV" then return end
-        if guid and not isSecret(guid) then
-            if groupGUIDs()[guid] then return end
-            if ns.db.ignoreFriends and ((C_FriendList and C_FriendList.IsFriend and C_FriendList.IsFriend(guid))
-                or (IsGuildMember and IsGuildMember(guid))) then return end
-        end
-        if ns.db.smartFilter and not ns.applicants[keyFor(sender)] and not isSecret(msg)
-            and not ns.LooksLikeApplicant(msg) then return end
-        ns.AddWhisper(sender, msg, guid)
+        if not ns.db.collectAll and not ns.db.recruiting then return end
+        ns.AddWhisper(sender, msg, guid, "in")
+    elseif event == "CHAT_MSG_WHISPER_INFORM" then
+        local msg, target, _, _, _, _, _, _, _, _, _, guid = ...
+        if isSecret(target) or not target then return end
+        if not ns.db.collectAll and not ns.applicants[keyFor(target)] then return end
+        ns.AddWhisper(target, msg, guid, "out")
     elseif event == "GROUP_ROSTER_UPDATE" then
         onRoster()
     elseif event == "WHO_LIST_UPDATE" then
@@ -792,8 +880,8 @@ function ns.StressDemo(n)
         "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "tank 21 geared, will lead", "me pls",
     }
     local classes = { "WARRIOR", "PALADIN", "DRUID", "PRIEST", "SHAMAN", "MAGE", "ROGUE", "HUNTER", "WARLOCK", false }
-    local was, snd, fl, ao = ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen
-    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = true, false, false, false
+    local was, snd, fl, ao, sf = ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen, ns.db.smartFilter
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen, ns.db.smartFilter = true, false, false, false, true
     local made = 0
     for i = 1, n do
         local name = first[(i - 1) % #first + 1] .. " " .. last[math.floor((i - 1) / #first) % #last + 1]
@@ -802,35 +890,53 @@ function ns.StressDemo(n)
             local c = classes[(i * 3 - 1) % #classes + 1]
             if c then app.class = c; app.classGuessed = nil end
             if i % 4 == 0 then ns.AddWhisper(name, msgs[(i * 3) % #msgs + 1], nil) end -- some send two
+            if i % 6 == 0 then app.isFriend, app.category = true, "friends" end
+            if i % 7 == 0 then app.category = "trade"; ns.AddWhisper(name, "WTS [Linen Cloth] x40, 2g each or 70g for all", nil) end
+            if i % 5 == 0 then ns.AddWhisper(name, "sure, sounds good - see you there!", nil, "out") end
             ns.ResolveRole(app)
             made = made + 1
         end
     end
-    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = was, snd, fl, ao
+    ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen, ns.db.smartFilter = was, snd, fl, ao, sf
     ns.Resort()
     if ns.Show then ns.Show() end
-    ns.Print(("Stress test: added %d fake applicants. Scroll the list with your mouse wheel. Use Clear to remove them."):format(made))
+    ns.Print(("Stress test: added %d fake conversations across the tabs. Scroll the list with your mouse wheel. Use Clear to remove them."):format(made))
 end
 
 -- Sample data so new users (and screenshots) can see how it works.
 function ns.Demo()
     local was, snd, fl, ao = ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen
     ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = true, false, false, false
+    -- LFG replies (Groups tab)
     local samples = {
-        { "Thalric Ashvale", "inv prot warr 22" },
-        { "Mirabel Dawnsong", "hi! holy pala lvl 21 can heal" },
-        { "Kezzik Gearspark", "inv" },
-        { "Orsk Bloodmane", "40 rogue can carry lol" },
-        { "Sylwen Mossbrook", "resto druid 20 here, can also bear tank" },
-        { "Grub Tallowfoot", "dps lock 19" },
+        { "Thalric Ashvale", "inv prot warr 22", "WARRIOR" },
+        { "Mirabel Dawnsong", "hi! holy pala lvl 21 can heal", "PALADIN" },
+        { "Kezzik Gearspark", "inv", nil },
+        { "Orsk Bloodmane", "40 rogue can carry lol", "ROGUE" },
+        { "Sylwen Mossbrook", "resto druid 20 here, can also bear tank", "DRUID" },
+        { "Grub Tallowfoot", "dps lock 19", "WARLOCK" },
     }
-    local classes = { "WARRIOR", "PALADIN", nil, "ROGUE", "DRUID", "WARLOCK" }
-    for i, s in ipairs(samples) do
-        local app = ns.AddWhisper(s[1], s[2], nil)
-        if app and classes[i] then app.class = classes[i]; app.classGuessed = nil; ns.ResolveRole(app) end
+    for _, s in ipairs(samples) do
+        local app = ns.AddWhisper(s[1], s[2], nil, "in")
+        if app and s[3] then app.class = s[3]; app.classGuessed = nil; ns.ResolveRole(app) end
     end
+    ns.db.recruiting = false
+    -- A friend (Friends & Guild tab), with a little back-and-forth
+    local friend = ns.AddWhisper("Bramble Stoutbrew", "yo! you still running deadmines tonight?", nil, "in")
+    if friend then
+        friend.isFriend, friend.category, friend.class = true, "friends", "HUNTER"
+        ns.AddWhisper("Bramble Stoutbrew", "yeah after dinner, want in?", nil, "out")
+        ns.AddWhisper("Bramble Stoutbrew", "absolutely, ping me when you're on", nil, "in")
+        friend.category = "friends"
+    end
+    -- Trade
+    local tr = ns.AddWhisper("Copperpot Fizzwick", "WTS [Copper Bar] x20, 5g each or 90g for the lot", nil, "in")
+    if tr then tr.class = "MAGE" end
+    -- Everyone else
+    local other = ns.AddWhisper("Elandra Moonwhisper", "hey! love your transmog, where did you get that hat?", nil, "in")
+    if other then other.class = "PRIEST" end
     ns.db.recruiting, ns.db.sound, ns.db.flash, ns.db.autoOpen = was, snd, fl, ao
     ns.Resort()
     if ns.Show then ns.Show() end
-    ns.Print("Added sample applicants. Use 'Clear' to remove them.")
+    ns.Print("Added sample conversations in every tab. Use Clear to remove them.")
 end

@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Party Mail |cff8fd3ff(Forever)|r
-## Notes: Turns the flood of "inv" whispers into a sorted applicant list by role, class and level - with a dungeon XP check so nobody kills the group's XP.
+## Notes: A chat-style whisper inbox - Friends & Guild, Groups (LFG), Trade and Everyone else, with replies, unread counts and LFG tools.
 ## Author: Khabana Games
 ## Version: 1.0.0
 ## SavedVariables: PartyMailDB
