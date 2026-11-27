@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: LFG Inbox |cff8fd3ff(Forever)|r
+## Notes: Turns the flood of "inv" whispers into a sorted applicant list by role, class and level - with a dungeon XP check so nobody kills the group's XP.
+## Author: Khabana Games
+## Version: 1.0.0
+## SavedVariables: LFGInboxDB
+## IconTexture: Interface\Icons\INV_Letter_15
+## X-Category: Group Finder
+
+Data.lua
+Core.lua
+UI.lua

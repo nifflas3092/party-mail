@@ -1,0 +1,632 @@
+-- LFG Inbox - core logic: capture whispers, read role/class/level, sort, act
+local ADDON, ns = ...
+
+local LFGInbox = CreateFrame("Frame", "LFGInboxCore")
+ns.core = LFGInbox
+ns.applicants = {}      -- [key] = applicant
+ns.order = {}           -- sorted array of applicants
+ns.unseen = 0
+
+------------------------------------------------------------------------
+-- Small helpers
+------------------------------------------------------------------------
+local function isSecret(v)
+    return issecretvalue and issecretvalue(v) or false
+end
+
+local function copyDefaults(src, dst)
+    for k, v in pairs(src) do
+        if type(v) == "table" then
+            if type(dst[k]) ~= "table" then dst[k] = {} end
+            copyDefaults(v, dst[k])
+        elseif dst[k] == nil then
+            dst[k] = v
+        end
+    end
+end
+
+local function now() return GetTime and GetTime() or os.time() end
+ns.now = now
+
+local function keyFor(name)
+    return name and string.lower(name) or nil
+end
+ns.keyFor = keyFor
+
+local function hasNonASCII(s) return s:find("[\128-\255]") ~= nil end
+
+-- word -> role / class lookups
+local ROLE_BY_WORD, ROLE_SUBSTR = {}, {}
+local CLASS_BY_WORD, CLASS_SUBSTR = {}, {}
+for role, words in pairs(ns.ROLE_WORDS) do
+    for _, w in ipairs(words) do
+        if hasNonASCII(w) then ROLE_SUBSTR[#ROLE_SUBSTR + 1] = { w, role } end
+        ROLE_BY_WORD[w] = role
+    end
+end
+for class, words in pairs(ns.CLASS_WORDS) do
+    for _, w in ipairs(words) do
+        if hasNonASCII(w) then CLASS_SUBSTR[#CLASS_SUBSTR + 1] = { w, class } end
+        CLASS_BY_WORD[w] = class
+    end
+end
+
+local LEVEL_WORDS = { lvl = true, lv = true, level = true, l = true, lev = true, niveau = true, nivel = true, stufe = true, ["ур"] = true, ["уровень"] = true }
+
+------------------------------------------------------------------------
+-- Message parsing (pure: no game API, so it is unit-testable)
+------------------------------------------------------------------------
+-- Returns { roles = {ROLE=true}, class = "CLASS"|nil, level = n|nil }
+function ns.ParseMessage(msg)
+    local out = { roles = {} }
+    if type(msg) ~= "string" or msg == "" then return out end
+    local lower = string.lower(msg)
+
+    local tokens = {}
+    for tok in lower:gmatch("[^%s%p]+") do tokens[#tokens + 1] = tok end
+    -- also split things like "lvl34" / "34lvl" / "l34"
+    for i, tok in ipairs(tokens) do
+        local a, b = tok:match("^(%a+)(%d+)$")
+        if a and LEVEL_WORDS[a] then out.level = out.level or tonumber(b) end
+        local c, d = tok:match("^(%d+)(%a+)$")
+        if d and (LEVEL_WORDS[d] or CLASS_BY_WORD[d] or ROLE_BY_WORD[d]) then out.level = out.level or tonumber(c) end
+    end
+
+    for i, tok in ipairs(tokens) do
+        local role = ROLE_BY_WORD[tok]
+        if role then out.roles[role] = true end
+        local class = CLASS_BY_WORD[tok]
+        if class and not out.class then out.class = class end
+
+        local n = tonumber(tok)
+        if n and n >= 1 and n <= 60 and not out.level then
+            local prev, nxt = tokens[i - 1], tokens[i + 1]
+            if (prev and LEVEL_WORDS[prev])
+                or (nxt and (LEVEL_WORDS[nxt] or CLASS_BY_WORD[nxt] or ROLE_BY_WORD[nxt]))
+                or (prev and (CLASS_BY_WORD[prev] or ROLE_BY_WORD[prev])) then
+                out.level = n
+            end
+        end
+    end
+    for _, p in ipairs(ROLE_SUBSTR) do
+        if lower:find(p[1], 1, true) then out.roles[p[2]] = true end
+    end
+    if not out.class then
+        for _, p in ipairs(CLASS_SUBSTR) do
+            if lower:find(p[1], 1, true) then out.class = p[2]; break end
+        end
+    end
+    if out.level and (out.level < 1 or out.level > 60) then out.level = nil end
+    return out
+end
+
+------------------------------------------------------------------------
+-- Dungeon / XP rule
+------------------------------------------------------------------------
+function ns.GetRange()
+    local db = ns.db
+    local d = ns.DUNGEONS[db.dungeon] or ns.DUNGEONS[1]
+    if d.lo then return d.lo, d.hi, d.name end
+    return db.customLo, db.customHi, "Custom"
+end
+
+-- "ok" | "partial" (lowest enemies give no XP) | "none" (nothing gives XP)
+function ns.XPStatus(level, lo, hi, gap)
+    if not level or not lo then return "unknown" end
+    gap = gap or 12
+    if level - hi > gap then return "none" end
+    if level - lo > gap then return "partial" end
+    return "ok"
+end
+
+-- "fit" | "low" | "high" | "unknown"
+function ns.LevelFit(level, lo, hi)
+    if not level or not lo then return "unknown" end
+    if level < lo - 4 then return "low" end
+    if level > hi + 3 then return "high" end
+    return "fit"
+end
+
+------------------------------------------------------------------------
+-- Roles
+------------------------------------------------------------------------
+function ns.PossibleRoles(app)
+    local byClass = app.class and ns.CLASS_ROLES[app.class]
+    return byClass or { TANK = true, HEALER = true, DAMAGER = true }
+end
+
+-- Decide the applicant's likely role (unless the leader picked one by hand).
+function ns.ResolveRole(app)
+    if app.roleLocked then return end
+    local possible = ns.PossibleRoles(app)
+    local stated, nStated, only = {}, 0, nil
+    for r in pairs(app.statedRoles or {}) do
+        if possible[r] or not app.class then stated[r] = true; nStated = nStated + 1; only = r end
+    end
+    if nStated == 1 then app.role = only; return end
+    local candidates = nStated > 0 and stated or possible
+    local nCand, onlyCand = 0, nil
+    for r in pairs(candidates) do nCand = nCand + 1; onlyCand = r end
+    if nCand == 1 then app.role = onlyCand; return end
+    -- several options: prefer one the group still needs
+    for _, r in ipairs(ns.ROLES) do
+        if candidates[r] and (ns.db.need[r] or 0) > 0 then app.role = r; return end
+    end
+    app.role = nil
+end
+
+------------------------------------------------------------------------
+-- Scoring / sorting
+------------------------------------------------------------------------
+function ns.Score(app)
+    if app.status == "joined" or app.status == "declined" then return -1000 + (app.last or 0) / 1e9 end
+    local need = ns.db.need
+    local s = 0
+    if app.role and (need[app.role] or 0) > 0 then
+        s = s + 100
+    else
+        local possible = ns.PossibleRoles(app)
+        local anyNeeded = false
+        for r in pairs(possible) do if (need[r] or 0) > 0 then anyNeeded = true end end
+        if not anyNeeded then s = s - 60 elseif not app.role then s = s + 30 end
+    end
+    local lo, hi = ns.GetRange()
+    local fit = ns.LevelFit(app.level, lo, hi)
+    if fit == "fit" then s = s + 40 elseif fit == "low" then s = s - 30 elseif fit == "high" then s = s - 10 end
+    local xp = ns.XPStatus(app.level, lo, hi, ns.db.xpGap)
+    if xp == "none" then s = s - 80 elseif xp == "partial" then s = s - 20 end
+    if app.status == "invited" then s = s + 5 end
+    return s + (app.first or 0) / 1e9 * -1 -- earlier applicants win ties
+end
+
+function ns.Resort()
+    wipe(ns.order)
+    local expire = (ns.db.expireMin or 20) * 60
+    local t = now()
+    for k, app in pairs(ns.applicants) do
+        if (app.status == "new" or app.status == "seen") and t - (app.last or t) > expire then
+            ns.applicants[k] = nil
+        else
+            app.score = ns.Score(app)
+            ns.order[#ns.order + 1] = app
+        end
+    end
+    table.sort(ns.order, function(a, b) return a.score > b.score end)
+    ns.unseen = 0
+    for _, app in ipairs(ns.order) do if app.status == "new" then ns.unseen = ns.unseen + 1 end end
+    if ns.OnChanged then ns.OnChanged() end
+end
+
+------------------------------------------------------------------------
+-- Group helpers
+------------------------------------------------------------------------
+local function groupUnits()
+    local units = { "player" }
+    if IsInRaid and IsInRaid() then
+        for i = 1, (GetNumGroupMembers and GetNumGroupMembers() or 0) do units[#units + 1] = "raid" .. i end
+    else
+        for i = 1, 4 do units[#units + 1] = "party" .. i end
+    end
+    return units
+end
+
+local function groupGUIDs()
+    local set = {}
+    for _, u in ipairs(groupUnits()) do
+        if UnitExists and UnitExists(u) then
+            local g = UnitGUID(u)
+            if g and not isSecret(g) then set[g] = u end
+        end
+    end
+    return set
+end
+ns.GroupGUIDs = groupGUIDs
+
+-- Worst XP offender in the current group for the chosen dungeon.
+function ns.PartyXP()
+    local lo, hi = ns.GetRange()
+    local worst, worstName, worstLevel = "ok", nil, nil
+    local rank = { ok = 0, unknown = 0, partial = 1, none = 2 }
+    for _, u in ipairs(groupUnits()) do
+        if UnitExists and UnitExists(u) then
+            local lvl = UnitLevel(u)
+            if lvl and not isSecret(lvl) and lvl > 0 then
+                local st = ns.XPStatus(lvl, lo, hi, ns.db.xpGap)
+                if rank[st] > rank[worst] then worst, worstName, worstLevel = st, UnitName(u), lvl end
+            end
+        end
+    end
+    return worst, worstName, worstLevel
+end
+
+------------------------------------------------------------------------
+-- Capturing applicants
+------------------------------------------------------------------------
+local function learnFromGUID(app)
+    if not app.guid or not GetPlayerInfoByGUID then return end
+    local ok, locClass, engClass, locRace = pcall(GetPlayerInfoByGUID, app.guid)
+    if ok and engClass and not isSecret(engClass) and engClass ~= "" then
+        app.class = engClass
+        app.classLocal = locClass
+        app.race = locRace
+    end
+end
+
+function ns.AddWhisper(sender, msg, guid)
+    if not sender or sender == "" then return end
+    local key = keyFor(sender)
+    local t = now()
+    local app = ns.applicants[key]
+    local isNew = not app
+    if isNew then
+        app = { name = sender, key = key, first = t, messages = {}, statedRoles = {}, status = "new" }
+        ns.applicants[key] = app
+    end
+    app.last = t
+    if guid and not isSecret(guid) then app.guid = guid end
+    if app.status == "seen" then app.status = "new" end
+
+    local text = msg
+    if isSecret(msg) then text = nil end
+    table.insert(app.messages, { t = t, text = text or "(message hidden by the game)" })
+    if #app.messages > 8 then table.remove(app.messages, 1) end
+
+    learnFromGUID(app)
+    if text then
+        local p = ns.ParseMessage(text)
+        for r in pairs(p.roles) do app.statedRoles[r] = true end
+        if p.level and app.levelSource ~= "game" then app.level = p.level; app.levelSource = "said" end
+        if p.class and not app.class then app.class = p.class; app.classGuessed = true end
+    end
+    ns.ResolveRole(app)
+    ns.Resort()
+
+    if isNew then
+        local needed = app.role and (ns.db.need[app.role] or 0) > 0
+        if ns.db.sound and PlaySound then
+            PlaySound((SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081)
+        end
+        if ns.OnNewApplicant then ns.OnNewApplicant(app, needed) end
+    end
+    return app
+end
+
+function ns.SetLevel(app, level, source)
+    if not level or isSecret(level) or level <= 0 then return end
+    app.level = level
+    app.levelSource = source or "game"
+    ns.Resort()
+end
+
+function ns.SetRole(app, role)
+    app.role = role
+    app.roleLocked = true
+    ns.Resort()
+end
+
+function ns.Dismiss(app)
+    app.status = "declined"
+    ns.Resort()
+end
+
+function ns.ClearAll()
+    wipe(ns.applicants)
+    ns.Resort()
+end
+
+function ns.MarkAllSeen()
+    for _, app in pairs(ns.applicants) do if app.status == "new" then app.status = "seen" end end
+    ns.Resort()
+end
+
+------------------------------------------------------------------------
+-- Actions (every one of these runs only from a click)
+------------------------------------------------------------------------
+local function sendChat(text, chatType, target)
+    local fn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if fn then fn(text, chatType, nil, target) end
+end
+
+function ns.Invite(app)
+    if C_PartyInfo and C_PartyInfo.InviteUnit then
+        C_PartyInfo.InviteUnit(app.name)
+    elseif InviteUnit then
+        InviteUnit(app.name)
+    end
+    app.status = "invited"
+    app.invitedAt = now()
+    ns.Resort()
+end
+
+function ns.OpenWhisper(app)
+    if ChatFrameUtil and ChatFrameUtil.SendTell then
+        ChatFrameUtil.SendTell(app.name)
+    elseif ChatFrame_SendTell then
+        ChatFrame_SendTell(app.name)
+    end
+    if app.status == "new" then app.status = "seen"; ns.Resort() end
+end
+
+function ns.FillTemplate(text, app)
+    local _, _, dname = ns.GetRange()
+    local role = app and app.role
+    local roleText = "tank or healer"
+    for _, r in ipairs(ns.ROLES) do
+        if (ns.db.need[r] or 0) > 0 and r ~= role then roleText = ns.ROLE_LABEL[r]:lower(); break end
+    end
+    text = text:gsub("{role}", roleText)
+    text = text:gsub("{dungeon}", dname == "Custom" and "the dungeon" or dname)
+    return text
+end
+
+function ns.Reply(app, templateIndex)
+    local tpl = ns.db.templates[templateIndex]
+    if not tpl or tpl == "" then return end
+    local text = ns.FillTemplate(tpl, app)
+    ns.lastRepliedTo = keyFor(app.name)
+    sendChat(text, "WHISPER", app.name)
+    if templateIndex == 2 or text:lower():find("sorry") then app.status = "declined" end
+    if app.status == "new" then app.status = "seen" end
+    ns.Resort()
+end
+
+-- /who lookup for level. Needs a click (hardware event) on Forever/Retail.
+local pendingWho
+function ns.WhoLookup(app)
+    if not (C_FriendList and C_FriendList.SendWho) then return end
+    pendingWho = app
+    if FriendsFrame and FriendsFrame.UnregisterEvent then FriendsFrame:UnregisterEvent("WHO_LIST_UPDATE") end
+    if C_FriendList.SetWhoToUi then C_FriendList.SetWhoToUi(true) end
+    C_FriendList.SendWho('n-"' .. app.name .. '"')
+    app.whoAt = now()
+end
+
+local function onWhoResults()
+    local app = pendingWho
+    pendingWho = nil
+    if FriendsFrame and FriendsFrame.RegisterEvent then FriendsFrame:RegisterEvent("WHO_LIST_UPDATE") end
+    if C_FriendList and C_FriendList.SetWhoToUi then C_FriendList.SetWhoToUi(false) end
+    if not app or not C_FriendList.GetNumWhoResults then return end
+    local want = keyFor(app.name)
+    local wantShort = want:match("^[^%-]+")
+    for i = 1, C_FriendList.GetNumWhoResults() do
+        local info = C_FriendList.GetWhoInfo(i)
+        if info and info.fullName then
+            local got = keyFor(info.fullName)
+            if got == want or got:match("^[^%-]+") == wantShort then
+                if info.filename and info.filename ~= "" then app.class = info.filename; app.classGuessed = nil end
+                ns.SetLevel(app, info.level, "game")
+                ns.ResolveRole(app)
+                ns.Resort()
+                return
+            end
+        end
+    end
+    app.whoMissed = true
+    ns.Resort()
+end
+
+-- Pick up levels for free when you target / mouse over an applicant.
+local function learnFromUnit(unit)
+    if not UnitExists or not UnitExists(unit) or not UnitIsPlayer(unit) then return end
+    local g = UnitGUID(unit)
+    if not g or isSecret(g) then return end
+    for _, app in pairs(ns.applicants) do
+        if app.guid == g then
+            ns.SetLevel(app, UnitLevel(unit), "game")
+            return
+        end
+    end
+end
+
+-- Mark invited applicants who actually joined, and count down the needs.
+local function onRoster()
+    local guids = groupGUIDs()
+    local changed = false
+    for _, app in pairs(ns.applicants) do
+        if app.guid and guids[app.guid] and app.status ~= "joined" then
+            app.status = "joined"
+            local unit = guids[app.guid]
+            local lvl = UnitLevel(unit)
+            if lvl and not isSecret(lvl) and lvl > 0 then app.level = lvl; app.levelSource = "game" end
+            if app.role and (ns.db.need[app.role] or 0) > 0 then
+                ns.db.need[app.role] = ns.db.need[app.role] - 1
+            end
+            changed = true
+        end
+    end
+    if changed then
+        local remaining = 0
+        for _, r in ipairs(ns.ROLES) do remaining = remaining + (ns.db.need[r] or 0) end
+        if remaining == 0 and ns.db.recruiting then
+            ns.SetRecruiting(false)
+            ns.Print("Group full - recruiting turned off. Have a good run!")
+        end
+    end
+    ns.Resort()
+end
+
+------------------------------------------------------------------------
+-- LFG post builder
+------------------------------------------------------------------------
+function ns.BuildPost()
+    local lo, hi, dname = ns.GetRange()
+    local parts = {}
+    local total = 0
+    for _, r in ipairs(ns.ROLES) do
+        local n = ns.db.need[r] or 0
+        if n > 0 then
+            total = total + n
+            parts[#parts + 1] = (n > 1 and (n .. " ") or "") .. ns.ROLE_LABEL[r]
+        end
+    end
+    if total == 0 then return nil end
+    local where = dname ~= "Custom" and (" for " .. dname) or ""
+    local msg = ("LF%dM %s%s (lvl %d-%d) - whisper class & level!"):format(total, table.concat(parts, ", "), where, math.max(1, lo - 2), hi + 2)
+    if ns.db.note and ns.db.note ~= "" then msg = msg .. " " .. ns.db.note end
+    return msg
+end
+
+function ns.Channels()
+    local list = {}
+    if GetChannelList then
+        local t = { GetChannelList() }
+        for i = 1, #t, 3 do
+            local id, name, disabled = t[i], t[i + 1], t[i + 2]
+            if type(id) == "number" and name and not disabled then list[#list + 1] = { id = id, name = name } end
+        end
+    end
+    return list
+end
+
+function ns.DefaultChannel()
+    local list = ns.Channels()
+    for _, want in ipairs({ "lookingforgroup", "lfg", "world", "general" }) do
+        for _, c in ipairs(list) do
+            if c.name:lower():find(want, 1, true) then return c.name end
+        end
+    end
+    return list[1] and list[1].name
+end
+
+ns.postCooldown = 30
+function ns.Post()
+    local msg = ns.BuildPost()
+    if not msg then ns.Print("Set what you need first (tank / healer / dps).") return end
+    local t = now()
+    if ns.lastPost and t - ns.lastPost < ns.postCooldown then
+        ns.Print(("Easy - you can post again in %ds."):format(ns.postCooldown - math.floor(t - ns.lastPost)))
+        return
+    end
+    local chanName = ns.db.channel or ns.DefaultChannel()
+    local id = chanName and GetChannelName and GetChannelName(chanName)
+    if not id or id == 0 then
+        ns.Print("Couldn't find a chat channel to post in. Pick one with the channel button.")
+        return
+    end
+    sendChat(msg, "CHANNEL", id)
+    ns.lastPost = t
+    if not ns.db.recruiting then ns.SetRecruiting(true) end
+end
+
+------------------------------------------------------------------------
+-- Recruiting state
+------------------------------------------------------------------------
+function ns.SetRecruiting(on)
+    ns.db.recruiting = on and true or false
+    if ns.OnChanged then ns.OnChanged() end
+end
+
+function ns.Print(msg)
+    local f = DEFAULT_CHAT_FRAME
+    if f then f:AddMessage("|cff8fd3ffLFG Inbox:|r " .. msg) end
+end
+
+------------------------------------------------------------------------
+-- Chat filter (Quiet mode): keep applicant whispers out of the chat window
+------------------------------------------------------------------------
+local function whisperFilter(_, event, msg, sender)
+    if not (ns.db and ns.db.recruiting and ns.db.quiet) then return false end
+    if isSecret(sender) then return false end
+    local key = keyFor(sender)
+    if event == "CHAT_MSG_WHISPER" then
+        return ns.applicants[key] ~= nil
+    elseif event == "CHAT_MSG_WHISPER_INFORM" then
+        if ns.lastRepliedTo == key then ns.lastRepliedTo = nil; return true end
+    end
+    return false
+end
+
+local function addFilter(event, fn)
+    if ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter then
+        ChatFrameUtil.AddMessageEventFilter(event, fn)
+    elseif ChatFrame_AddMessageEventFilter then
+        ChatFrame_AddMessageEventFilter(event, fn)
+    end
+end
+
+------------------------------------------------------------------------
+-- Events
+------------------------------------------------------------------------
+LFGInbox:RegisterEvent("ADDON_LOADED")
+LFGInbox:SetScript("OnEvent", function(self, event, ...)
+    if event == "ADDON_LOADED" then
+        if ... ~= ADDON then return end
+        LFGInboxDB = LFGInboxDB or {}
+        copyDefaults(ns.DEFAULTS, LFGInboxDB)
+        if type(LFGInboxDB.templates) ~= "table" or #LFGInboxDB.templates == 0 then
+            LFGInboxDB.templates = {}
+            for i, t in ipairs(ns.DEFAULT_TEMPLATES) do LFGInboxDB.templates[i] = t end
+        end
+        LFGInboxDB.recruiting = false -- always start a session idle
+        ns.db = LFGInboxDB
+        self:UnregisterEvent("ADDON_LOADED")
+        self:RegisterEvent("CHAT_MSG_WHISPER")
+        self:RegisterEvent("GROUP_ROSTER_UPDATE")
+        self:RegisterEvent("WHO_LIST_UPDATE")
+        self:RegisterEvent("PLAYER_TARGET_CHANGED")
+        self:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+        addFilter("CHAT_MSG_WHISPER", whisperFilter)
+        addFilter("CHAT_MSG_WHISPER_INFORM", whisperFilter)
+        if ns.InitUI then ns.InitUI() end
+    elseif event == "CHAT_MSG_WHISPER" then
+        if not ns.db.recruiting then return end
+        local msg, sender, _, _, _, flags, _, _, _, _, _, guid = ...
+        if isSecret(sender) or not sender then return end
+        if flags == "GM" or flags == "DEV" then return end
+        if guid and not isSecret(guid) and groupGUIDs()[guid] then return end
+        ns.AddWhisper(sender, msg, guid)
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        onRoster()
+    elseif event == "WHO_LIST_UPDATE" then
+        if pendingWho then onWhoResults() end
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        learnFromUnit("target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        learnFromUnit("mouseover")
+    end
+end)
+
+------------------------------------------------------------------------
+-- Slash commands
+------------------------------------------------------------------------
+SLASH_LFGINBOX1 = "/lfgi"
+SLASH_LFGINBOX2 = "/lfginbox"
+SlashCmdList.LFGINBOX = function(arg)
+    arg = (arg or ""):lower():match("^%s*(.-)%s*$")
+    if arg == "on" then ns.SetRecruiting(true); ns.Print("Recruiting ON - whispers will be collected.")
+    elseif arg == "off" then ns.SetRecruiting(false); ns.Print("Recruiting OFF.")
+    elseif arg == "clear" then ns.ClearAll()
+    elseif arg == "demo" then ns.Demo()
+    elseif arg == "minimap" then
+        ns.db.minimap.hide = not ns.db.minimap.hide
+        if ns.UpdateMinimap then ns.UpdateMinimap() end
+    elseif arg == "help" then
+        ns.Print("/lfgi - open | on / off - recruiting | clear | demo - sample applicants | minimap - show/hide button")
+    else
+        if ns.Toggle then ns.Toggle() end
+    end
+end
+
+-- Sample data so new users (and screenshots) can see how it works.
+function ns.Demo()
+    local was = ns.db.recruiting
+    ns.db.recruiting = true
+    local samples = {
+        { "Thalric Ashvale", "inv prot warr 22" },
+        { "Mirabel Dawnsong", "hi! holy pala lvl 21 can heal" },
+        { "Kezzik Gearspark", "inv" },
+        { "Orsk Bloodmane", "40 rogue can carry lol" },
+        { "Sylwen Mossbrook", "resto druid 20 here, can also bear tank" },
+        { "Grub Tallowfoot", "dps lock 19" },
+    }
+    local classes = { "WARRIOR", "PALADIN", nil, "ROGUE", "DRUID", "WARLOCK" }
+    for i, s in ipairs(samples) do
+        local app = ns.AddWhisper(s[1], s[2], nil)
+        if app and classes[i] then app.class = classes[i]; app.classGuessed = nil; ns.ResolveRole(app) end
+    end
+    ns.db.recruiting = was
+    ns.Resort()
+    if ns.Show then ns.Show() end
+    ns.Print("Added sample applicants. Use 'Clear' to remove them.")
+end

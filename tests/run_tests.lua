@@ -1,0 +1,118 @@
+local ADDON = "LFGInbox"
+local ns = {}
+local dir = ADDON_DIR
+for _, f in ipairs({ "Data.lua", "Core.lua", "UI.lua" }) do
+  local chunk, err = loadfile(dir .. "/" .. f)
+  assert(chunk, err)
+  chunk(ADDON, ns)
+end
+local core = ns.core
+local function fire(ev, ...) core._scripts.OnEvent(core, ev, ...) end
+local fails, passes = 0, 0
+local function check(cond, msg) if cond then passes = passes + 1 else fails = fails + 1; print("FAIL: " .. msg) end end
+local function roles(t) local o = {} for _, r in ipairs({"TANK","HEALER","DAMAGER"}) do if t[r] then o[#o+1] = r end end return table.concat(o, ",") end
+
+-- Parser
+local cases = {
+  { "inv prot warr 22", "TANK", "WARRIOR", 22 },
+  { "hi! holy pala lvl 21 can heal", "HEALER", "PALADIN", 21 },
+  { "inv", "", nil, nil },
+  { "34 rogue can carry lol", "", "ROGUE", 34 },
+  { "resto druid 20 here, can also bear tank", "TANK,HEALER", "DRUID", 20 },
+  { "dps lock 19", "DAMAGER", "WARLOCK", 19 },
+  { "LVL34 mage", "", "MAGE", 34 },
+  { "hey can i join? 2 more quests then ready", "", nil, nil },
+  { "хилер жрец 25", "HEALER", "PRIEST", 25 },
+  { "heiler schamane stufe 30", "HEALER", "SHAMAN", 30 },
+  { "lf1m", "", nil, nil },
+}
+for _, c in ipairs(cases) do
+  local p = ns.ParseMessage(c[1])
+  check(roles(p.roles) == c[2], ("roles for %q: got %s want %s"):format(c[1], roles(p.roles), c[2]))
+  check(p.class == c[3], ("class for %q: got %s want %s"):format(c[1], tostring(p.class), tostring(c[3])))
+  check(p.level == c[4], ("level for %q: got %s want %s"):format(c[1], tostring(p.level), tostring(c[4])))
+end
+
+-- XP rule
+check(ns.XPStatus(40, 20, 26, 12) == "none", "xp none")
+check(ns.XPStatus(35, 20, 26, 12) == "partial", "xp partial")
+check(ns.XPStatus(32, 20, 26, 12) == "ok", "xp ok at exactly 12 above lo")
+check(ns.XPStatus(nil, 20, 26, 12) == "unknown", "xp unknown")
+
+-- Load
+fire("ADDON_LOADED", "LFGInbox")
+check(ns.db ~= nil and #ns.db.templates == 4, "db initialised with templates")
+check(filters and filters.CHAT_MSG_WHISPER, "chat filter registered")
+
+-- Whispers ignored while not recruiting
+fire("CHAT_MSG_WHISPER", "inv", "Random Guy", "", "", "", "", 0, 0, "", 0, 1, "Player-1-X")
+check(#ns.order == 0, "ignored when not recruiting")
+
+ns.db.dungeon = 5 -- Shadowfang Keep 20-26
+ns.db.need = { TANK = 1, HEALER = 1, DAMAGER = 1 }
+ns.SetRecruiting(true)
+fire("CHAT_MSG_WHISPER", "40 rogue lol", "Orsk Bloodmane", "", "", "", "", 0, 0, "", 0, 1, "Player-1-C")
+check(LFGInboxFrame and LFGInboxFrame:IsShown(), "auto-opened on first applicant")
+fire("CHAT_MSG_WHISPER", "inv", "Thalric Ashvale", "", "", "", "", 0, 0, "", 0, 2, "Player-1-A") -- warrior via GUID
+advance(3)
+fire("CHAT_MSG_WHISPER", "can heal, 23", "Mirabel Dawnsong", "", "", "", "", 0, 0, "", 0, 3, "Player-1-B") -- priest via GUID
+fire("CHAT_MSG_WHISPER", "gm hi", "Gm Person", "", "", "", "GM", 0, 0, "", 0, 4, "Player-1-G")
+check(#ns.order == 3, "three applicants (GM ignored), got " .. #ns.order)
+local a = ns.applicants["thalric ashvale"]
+check(a.class == "WARRIOR", "class from GUID")
+local m = ns.applicants["mirabel dawnsong"]
+check(m.role == "HEALER" and m.level == 23, "priest healer lvl 23")
+check(ns.order[3].name == "Orsk Bloodmane", "XP-killer rogue sorted last, got " .. ns.order[3].name)
+check(ns.unseen == 3, "3 unseen")
+-- second whisper from same person merges
+fire("CHAT_MSG_WHISPER", "prot spec btw, lvl 24", "Thalric Ashvale", "", "", "", "", 0, 0, "", 0, 5, "Player-1-A")
+check(#ns.order == 3 and #a.messages == 2 and a.role == "TANK" and a.level == 24, "merged second whisper")
+
+-- quiet filter
+ns.db.quiet = true
+check(filters.CHAT_MSG_WHISPER(nil, "CHAT_MSG_WHISPER", "x", "Thalric Ashvale") == true, "quiet hides applicant whisper")
+check(filters.CHAT_MSG_WHISPER(nil, "CHAT_MSG_WHISPER", "x", "Friend Bob") == false, "quiet keeps others")
+
+-- actions
+ns.Invite(a); check(sent[#sent] == "INVITE Thalric Ashvale" and a.status == "invited", "invite")
+ns.Reply(m, 3); check(sent[#sent]:find("WHISPER:Mirabel Dawnsong:What class") ~= nil, "reply template")
+ns.Reply(ns.applicants["orsk bloodmane"], 2); check(ns.applicants["orsk bloodmane"].status == "declined", "decline template marks declined")
+ns.WhoLookup(m); check(sent[#sent] == 'WHO n-"Mirabel Dawnsong"', "who sent")
+whoResults = { { fullName = "Mirabel Dawnsong", level = 25, filename = "PRIEST" } }
+fire("WHO_LIST_UPDATE"); check(m.level == 25 and m.levelSource == "game", "who result sets level")
+
+-- post
+local post = ns.BuildPost(); print("post: " .. post)
+check(post:find("LF3M Tank, Healer, DPS for Shadowfang Keep") ~= nil, "post text")
+ns.Post(); check(sent[#sent]:find("^CHANNEL:4:LF3M") ~= nil, "posted to LookingForGroup channel 4: " .. sent[#sent])
+local n = #sent; ns.Post(); check(#sent == n, "post cooldown")
+
+-- joining decrements needs
+party.party1 = { guid = "Player-1-A", level = 24, name = "Thalric Ashvale" }
+fire("GROUP_ROSTER_UPDATE")
+check(a.status == "joined" and ns.db.need.TANK == 0, "joined + tank need decremented")
+party.party2 = { guid = "Player-1-B", level = 25, name = "Mirabel Dawnsong" }
+fire("GROUP_ROSTER_UPDATE")
+check(ns.db.need.HEALER == 0 and ns.db.recruiting == true, "healer joined, still need dps")
+-- party XP
+party.party3 = { guid = "Player-1-Z", level = 40, name = "Big Friend" }
+local st, who = ns.PartyXP(); check(st == "none" and who == "Big Friend", "party xp warns about lvl 40")
+-- whispers from group members are ignored
+fire("CHAT_MSG_WHISPER", "omw", "Big Friend", "", "", "", "", 0, 0, "", 0, 9, "Player-1-Z")
+check(ns.applicants["big friend"] == nil, "group member whisper ignored")
+
+-- UI exercise: refresh, options, popups, demo, slash
+ns.Refresh()
+SlashCmdList.LFGINBOX("help"); SlashCmdList.LFGINBOX("clear"); check(#ns.order == 0, "clear")
+SlashCmdList.LFGINBOX("demo"); check(#ns.order == 6, "demo adds 6")
+SlashCmdList.LFGINBOX(""); SlashCmdList.LFGINBOX(""); -- toggle hide/show
+-- click every button script we can find
+local clicked = 0
+local function walk(o, seen)
+  if type(o) ~= "table" or seen[o] then return end; seen[o] = true
+  if o._scripts and o._scripts.OnClick then pcall(o._scripts.OnClick, o, "LeftButton"); clicked = clicked + 1 end
+  for k, v in pairs(o) do if type(v) == "table" then walk(v, seen) end end
+end
+-- expiry
+advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
+print(("\n%d passed, %d failed"):format(passes, fails))
