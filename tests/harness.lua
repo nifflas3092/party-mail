@@ -75,3 +75,14 @@ C_FriendList = { SendWho = function(f) sent[#sent+1] = "WHO " .. f end, SetWhoTo
   GetNumWhoResults = function() return #whoResults end, GetWhoInfo = function(i) return whoResults[i] end }
 ChatFrameUtil = { SendTell = function(n) sent[#sent+1] = "TELL " .. n end,
   AddMessageEventFilter = function(ev, fn) filters = filters or {}; filters[ev] = fn end }
+
+hooks = {}
+function hooksecurefunc(a, b, c)
+  if type(a) == "string" then local orig = _G[a]; _G[a] = function(...) local r = orig(...); b(...); return r end
+  else local orig = a[b]; a[b] = function(...) local r = orig(...); c(...); return r end end
+end
+C_PartyInfo.UninviteUnit = function(n) sent[#sent+1] = "KICK " .. n end
+function UnitClass(u) if u == "player" then return "Warrior", "WARRIOR" end return nil end
+function UnitGroupRolesAssigned() return "NONE" end
+function IsInGroup() local n=0 for _ in pairs(party) do n=n+1 end return n>0 end
+function time() return 123456 end

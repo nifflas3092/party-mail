@@ -153,6 +153,7 @@ local STATUS_BG = {
     invited = { 0.95, 0.8, 0.2, 0.14 },
     joined = { 0.2, 0.85, 0.3, 0.16 },
     declined = { 0.5, 0.5, 0.5, 0.06 },
+    left = { 0.85, 0.2, 0.2, 0.10 },
 }
 
 local function rowTooltip(row)
@@ -175,6 +176,11 @@ local function rowTooltip(row)
     else
         lines[#lines + 1] = "Level unknown - click Who, or target them."
     end
+    local lv = ns.LeaverInfo(app.name)
+    if lv then
+        lines[#lines + 1] = ("|cffff5050Left your group early %d time%s before.|r"):format(lv.n, lv.n == 1 and "" or "s")
+    end
+    if app.status == "left" then lines[#lines + 1] = "|cffff9090Has left your group.|r" end
     lines[#lines + 1] = " "
     for _, m in ipairs(app.messages) do
         lines[#lines + 1] = ("|cff888888%s ago:|r %s"):format(ago(m.t), m.text)
@@ -235,6 +241,7 @@ local function makeRow(parent, i)
     row.invite = button(row, "Invite", 46, 20)
     row.invite:SetPoint("LEFT", 468, 0)
     row.invite:SetScript("OnClick", function() if row.app then ns.Invite(row.app) end end)
+    tooltip(row.invite, function() return { "Invite", row.invite.tip or "Invites them to your group." } end)
 
     row.reply = button(row, "Reply", 44, 20)
     row.reply:SetPoint("LEFT", row.invite, "RIGHT", 2, 0)
@@ -302,12 +309,15 @@ local function updateRow(row, app)
     end
 
     local last = app.messages[#app.messages]
-    row.msg:SetText(last and last.text or "")
+    local lv = ns.LeaverInfo(app.name)
+    local prefix = lv and ("|cffff5050[left early x%d]|r "):format(lv.n) or ""
+    row.msg:SetText(prefix .. (last and last.text or ""))
     row.age:SetText(ago(app.last))
 
     local status = app.status
     row.invite:SetEnabled(status ~= "joined")
     row.invite:SetText(status == "invited" and "Again" or status == "joined" and "In" or "Invite")
+    row.invite.tip = ns.db.inviteReply and "Invites them and sends your first quick reply." or "Invites them to your group."
     row.who:SetShown(app.levelSource ~= "game" and status ~= "joined")
 end
 
@@ -492,6 +502,27 @@ local function buildOptions()
     checkbox(o, "Show the minimap button",
         function() return not db().minimap.hide end,
         function(v) db().minimap.hide = not v; if ns.UpdateMinimap then ns.UpdateMinimap() end end, y)
+    y = y - 34
+    do
+        local get, set = flag("inviteReply")
+        checkbox(o, "Clicking Invite also sends your first quick reply (\"Inviting you now!\")", get, set, y)
+    end
+    y = y - 40
+    local meL = label(o, "GameFontHighlight", "When auto-filling the roles you need, count me as:")
+    meL:SetPoint("TOPLEFT", 30, y)
+    local ROLE_CYCLE = { "AUTO", "TANK", "HEALER", "DAMAGER" }
+    local ROLE_NAME = { AUTO = "Auto (from my class)", TANK = "Tank", HEALER = "Healer", DAMAGER = "DPS" }
+    local me = button(o, "", 170, 24)
+    me:SetPoint("LEFT", meL, "RIGHT", 10, 0)
+    me:SetScript("OnShow", function(self) self:SetText(ROLE_NAME[db().myRole or "AUTO"]) end)
+    me:SetScript("OnClick", function(self)
+        local cur = db().myRole or "AUTO"
+        local idx = 1
+        for i, r in ipairs(ROLE_CYCLE) do if r == cur then idx = i end end
+        db().myRole = ROLE_CYCLE[idx % #ROLE_CYCLE + 1]
+        self:SetText(ROLE_NAME[db().myRole])
+    end)
+    tooltip(me, { "Your role", "Used by the Auto button next to Need. Click to change." })
     y = y - 50
 
     ---------------------------------------------------------------- Advanced (collapsible)
@@ -529,6 +560,25 @@ local function buildOptions()
         get, set = flag("smartFilter")
         checkbox(adv, "Only collect whispers that look like replies (\"inv\", \"+\", a class, role or level)", get, set, ay)
         ay = ay - 50
+    end
+
+    section(adv, "Early leavers", ay)
+    ay = ay - 36
+    do
+        local get, set = flag("trackLeavers")
+        checkbox(adv, "Remember people who leave the group soon after joining, and warn me if they whisper again", get, set, ay)
+        ay = ay - 40
+        local lvL = label(adv, "GameFontHighlight", "Counts as leaving early within")
+        lvL:SetPoint("TOPLEFT", 28, ay)
+        local lvE = editbox(adv, 36, true)
+        lvE:SetPoint("LEFT", lvL, "RIGHT", 10, 0)
+        local lvL2 = label(adv, "GameFontHighlight", "minutes of joining. People you remove don't count.")
+        lvL2:SetPoint("LEFT", lvE, "RIGHT", 8, 0)
+        lvE:SetScript("OnShow", function(self) self:SetText(db().leaverMin) end)
+        lvE:SetScript("OnTextChanged", function(self, user)
+            local v = tonumber(self:GetText()); if user and v and v > 0 then db().leaverMin = v end
+        end)
+        ay = ay - 56
     end
 
     section(adv, "Dungeon XP rule", ay)
@@ -603,6 +653,10 @@ local function buildOptions()
         end
     end)
     tooltip(resetAll, { "Reset all settings", "Puts every Party Mail setting back to default and reloads your UI." })
+    ay = ay - 34
+    local clearLv = button(adv, "Clear early-leaver list", 230, 26)
+    clearLv:SetPoint("TOPLEFT", 28, ay)
+    clearLv:SetScript("OnClick", function() ns.ClearLeavers() end)
     ay = ay - 40
     adv:SetHeight(-ay)
 
@@ -691,7 +745,7 @@ local function build()
         local items = {}
         for i, d in ipairs(ns.DUNGEONS) do
             local t = d.lo and ("%s |cff888888%d-%d|r"):format(d.name, d.lo, d.hi) or "Custom level range..."
-            items[#items + 1] = { text = t, func = function() ns.db.dungeon = i; ns.Resort() end }
+            items[#items + 1] = { text = t, func = function() ns.SelectDungeon(i) end }
         end
         showPopup(self, items, 2)
     end)
@@ -727,8 +781,8 @@ local function build()
         val:SetWidth(14)
         local plus = button(frame, "+", 20, 20)
         plus:SetPoint("LEFT", val, "RIGHT", 4, 0)
-        minus:SetScript("OnClick", function() ns.db.need[role] = math.max(0, (ns.db.need[role] or 0) - 1); ns.Resort() end)
-        plus:SetScript("OnClick", function() ns.db.need[role] = math.min(9, (ns.db.need[role] or 0) + 1); ns.Resort() end)
+        minus:SetScript("OnClick", function() ns.db.need[role] = math.max(0, (ns.db.need[role] or 0) - 1); ns.SaveNeeds(); ns.Resort() end)
+        plus:SetScript("OnClick", function() ns.db.need[role] = math.min(9, (ns.db.need[role] or 0) + 1); ns.SaveNeeds(); ns.Resort() end)
         frame.needText[role] = val
         x = x + 96
     end
@@ -749,6 +803,12 @@ local function build()
         if #items == 0 then items[1] = { text = "No channels joined", func = function() end } end
         showPopup(self, items, 1)
     end)
+
+    local auto = button(frame, "Auto", 48, 24)
+    auto:SetPoint("LEFT", frame.channel, "RIGHT", 4, 0)
+    auto:SetScript("OnClick", function() ns.AutoFillNeeds() end)
+    tooltip(auto, { "Auto-fill", "Fills the open spots in a 5-player group: 1 tank, 1 healer, the rest DPS, minus the roles already in your group.",
+        "Set how you count yourself in Options." })
 
     frame.preview = label(frame, "GameFontHighlightSmall")
     frame.preview:SetPoint("TOPLEFT", 14, -102)

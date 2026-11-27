@@ -108,4 +108,10 @@ ns.DEFAULTS = {
     ignoreFriends = true,  -- friends and guildmates are never applicants
     smartFilter = false,   -- only collect whispers that look like LFG replies
     advancedOpen = false,
+    inviteReply = false,   -- clicking Invite also sends quick reply #1
+    myRole = "AUTO",       -- how to count yourself when auto-filling needs
+    needsByDungeon = {},   -- remembered needs per dungeon
+    trackLeavers = true,   -- remember people who leave soon after joining
+    leaverMin = 15,
+    leavers = {},
 }

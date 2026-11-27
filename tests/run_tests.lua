@@ -132,6 +132,33 @@ fire("CHAT_MSG_WHISPER", "inv", "My Friend", "", "", "", "", 0, 0, "", 0, 22, "P
 check(ns.applicants["my friend"] == nil, "friends ignored")
 ns.ToggleOptions(); ns.db.advancedOpen = true; PartyMailOptionsFrame:Hide(); PartyMailOptionsFrame:Show()
 ns.ResetWindows(); check(ns.db.scale == 1 and ns.db.optScale == 1, "reset windows")
+-- per-dungeon needs + auto fill
+ns.SelectDungeon(5); ns.db.need.TANK, ns.db.need.HEALER, ns.db.need.DAMAGER = 0, 1, 2; ns.SaveNeeds()
+ns.SelectDungeon(3); ns.db.need.TANK, ns.db.need.HEALER, ns.db.need.DAMAGER = 1, 0, 0; ns.SaveNeeds()
+ns.SelectDungeon(5); check(ns.db.need.HEALER == 1 and ns.db.need.DAMAGER == 2 and ns.db.need.TANK == 0, "needs remembered per dungeon")
+for k in pairs(party) do party[k] = nil end
+ns.db.myRole = "TANK"; ns.AutoFillNeeds()
+check(ns.db.need.TANK == 0 and ns.db.need.HEALER == 1 and ns.db.need.DAMAGER == 3, "auto fill solo as tank: 0/1/3")
+ns.db.myRole = "AUTO"; ns.AutoFillNeeds()
+check(ns.db.need.TANK == 1 and ns.db.need.HEALER == 1 and ns.db.need.DAMAGER == 2, "auto fill solo warrior(auto=dps): 1/1/2")
+-- invite + reply
+ns.db.inviteReply = true; ns.db.recruiting = true
+fire("CHAT_MSG_WHISPER", "inv healer 22", "Heal Buddy", "", "", "", "", 0, 0, "", 0, 30, "Player-1-H")
+local hb = ns.applicants["heal buddy"]; local before = #sent
+ns.Invite(hb); check(sent[before+1] == "INVITE Heal Buddy" and sent[before+2]:find("WHISPER:Heal Buddy:Inviting") ~= nil, "invite sends reply")
+ns.db.inviteReply = false
+-- leaver: joins then leaves quickly
+party.party1 = { guid = "Player-1-H", level = 22, name = "Heal Buddy" }; party.party2 = { guid = "Player-1-Y", level = 22, name = "Other" }
+fire("GROUP_ROSTER_UPDATE"); check(hb.status == "joined", "heal buddy joined")
+party.party1 = nil; advance(60); fire("GROUP_ROSTER_UPDATE")
+check(hb.status == "left" and ns.LeaverInfo("Heal Buddy") and ns.LeaverInfo("Heal Buddy").n == 1, "early leaver recorded")
+-- kicked person not recorded
+fire("CHAT_MSG_WHISPER", "inv dps 22", "Kick Me", "", "", "", "", 0, 0, "", 0, 31, "Player-1-K")
+party.party1 = { guid = "Player-1-K", level = 22, name = "Kick Me" }; fire("GROUP_ROSTER_UPDATE")
+C_PartyInfo.UninviteUnit("Kick Me"); party.party1 = nil; fire("GROUP_ROSTER_UPDATE")
+check(ns.LeaverInfo("Kick Me") == nil, "kicked player not a leaver")
+ns.ClearLeavers(); check(ns.LeaverInfo("Heal Buddy") == nil, "clear leavers")
+party.party2 = nil
 -- expiry
 advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
 print(("\n%d passed, %d failed"):format(passes, fails))

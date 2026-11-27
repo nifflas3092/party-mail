@@ -12,6 +12,9 @@ Party Mail catches every whisper while you're recruiting and turns it into a cle
 - 📣 **LFG post builder.** Builds "LF2M Healer, DPS for Shadowfang Keep (lvl 18-28)" from your needs and posts it to your LFG channel in one click.
 - 🤫 **Quiet mode** keeps applicant whispers out of your chat window so you can still talk to your friends.
 - 🔕 **Smart filters.** Friends and guildmates are never treated as applicants, and an optional filter only collects whispers that look like replies ("inv", "+", a class, role or level).
+- 🪄 **Auto-fill your needs.** One click works out what your group is missing (1 tank, 1 healer, the rest DPS), and Party Mail remembers your setup for each dungeon.
+- 🚪 **Early-leaver warnings.** Someone who bailed on your group minutes after joining gets flagged if they whisper you again. People you removed yourself don't count.
+- 📨 **Invite + reply.** Optionally send "Inviting you now!" with the same click as Invite.
 - 🔔 **Taskbar flash** when someone whispers, so you don't miss a healer while tabbed out.
 - 🔍 **Resizable windows** and a simple Options menu, with an Advanced section for the extras.
 

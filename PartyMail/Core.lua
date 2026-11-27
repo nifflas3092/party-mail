@@ -189,9 +189,11 @@ end
 -- Scoring / sorting
 ------------------------------------------------------------------------
 function ns.Score(app)
-    if app.status == "joined" or app.status == "declined" then return -1000 + (app.last or 0) / 1e9 end
+    if app.status == "joined" or app.status == "declined" or app.status == "left" then return -1000 + (app.last or 0) / 1e9 end
     local need = ns.db.need
     local s = 0
+    local lv = ns.LeaverInfo(app.name)
+    if lv then s = s - 40 * math.min(lv.n, 3) end
     if app.role and (need[app.role] or 0) > 0 then
         s = s + 100
     else
@@ -366,6 +368,9 @@ function ns.Invite(app)
     end
     app.status = "invited"
     app.invitedAt = now()
+    if ns.db.inviteReply and ns.db.templates[1] and ns.db.templates[1] ~= "" then
+        ns.Reply(app, 1)
+    end
     ns.Resort()
 end
 
@@ -453,10 +458,20 @@ end
 -- Mark invited applicants who actually joined, and count down the needs.
 local function onRoster()
     local guids = groupGUIDs()
+    local inGroup = (IsInGroup and IsInGroup()) or ((GetNumGroupMembers and GetNumGroupMembers() or 0) > 0)
+    local t = now()
     local changed = false
     for _, app in pairs(ns.applicants) do
-        if app.guid and guids[app.guid] and app.status ~= "joined" then
+        if app.status == "joined" and app.guid and not guids[app.guid] then
+            -- They were in the group and now they're not.
+            app.status = "left"
+            if inGroup and not app.kicked and ns.db.trackLeavers
+                and t - (app.joinedAt or t) < (ns.db.leaverMin or 15) * 60 then
+                ns.RecordLeaver(app.name)
+            end
+        elseif app.guid and guids[app.guid] and app.status ~= "joined" then
             app.status = "joined"
+            app.joinedAt = t
             local unit = guids[app.guid]
             local lvl = UnitLevel(unit)
             if lvl and not isSecret(lvl) and lvl > 0 then app.level = lvl; app.levelSource = "game" end
@@ -475,6 +490,116 @@ local function onRoster()
         end
     end
     ns.Resort()
+end
+
+------------------------------------------------------------------------
+-- Early leavers (remembered between sessions)
+------------------------------------------------------------------------
+function ns.RecordLeaver(name)
+    local k = keyFor(name)
+    if not k then return end
+    local r = ns.db.leavers[k] or { n = 0 }
+    r.n = r.n + 1
+    r.name = name
+    r.last = time and time() or 0
+    ns.db.leavers[k] = r
+end
+
+function ns.LeaverInfo(name)
+    local k = keyFor(name)
+    return k and ns.db.leavers and ns.db.leavers[k]
+end
+
+function ns.ClearLeavers()
+    wipe(ns.db.leavers)
+    ns.Resort()
+    ns.Print("Early-leaver list cleared.")
+end
+
+-- If YOU remove someone, they don't count as leaving early.
+local function markKicked(name)
+    local app = type(name) == "string" and ns.applicants[keyFor(name)]
+    if app then app.kicked = true end
+end
+if hooksecurefunc then
+    if C_PartyInfo and C_PartyInfo.UninviteUnit then hooksecurefunc(C_PartyInfo, "UninviteUnit", markKicked) end
+    if UninviteUnit then hooksecurefunc("UninviteUnit", markKicked) end
+end
+
+------------------------------------------------------------------------
+-- Needs: remembered per dungeon, and one-click auto-fill
+------------------------------------------------------------------------
+local function onlyRole(class)
+    local roles = class and ns.CLASS_ROLES[class]
+    if not roles then return nil end
+    local n, only = 0, nil
+    for r in pairs(roles) do n = n + 1; only = r end
+    return n == 1 and only or nil
+end
+
+function ns.MyRole()
+    local r = ns.db.myRole
+    if r and r ~= "AUTO" then return r end
+    local a = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player")
+    if a and a ~= "NONE" and not isSecret(a) then return a end
+    local _, cls = UnitClass and UnitClass("player")
+    return onlyRole(cls) or "DAMAGER"
+end
+
+local function unitRole(u)
+    if u == "player" then return ns.MyRole() end
+    local r = UnitGroupRolesAssigned and UnitGroupRolesAssigned(u)
+    if r and r ~= "NONE" and not isSecret(r) then return r end
+    local g = UnitGUID(u)
+    for _, app in pairs(ns.applicants) do
+        if app.guid and app.guid == g and app.role then return app.role end
+    end
+    local _, cls = UnitClass and UnitClass(u)
+    return onlyRole(cls) or "DAMAGER"
+end
+
+function ns.SaveNeeds()
+    local _, _, name = ns.GetRange()
+    if name == "Custom" then return end
+    local t = {}
+    for _, r in ipairs(ns.ROLES) do t[r] = ns.db.need[r] or 0 end
+    ns.db.needsByDungeon[name] = t
+end
+
+function ns.SelectDungeon(i)
+    ns.SaveNeeds()
+    ns.db.dungeon = i
+    local _, _, name = ns.GetRange()
+    local saved = ns.db.needsByDungeon[name]
+    if saved then
+        for _, r in ipairs(ns.ROLES) do ns.db.need[r] = saved[r] or 0 end
+    end
+    ns.Resort()
+end
+
+-- Fill the open spots in a 5-player group: 1 tank, 1 healer, the rest DPS,
+-- minus the roles already in your group.
+function ns.AutoFillNeeds()
+    local have, members = { TANK = 0, HEALER = 0, DAMAGER = 0 }, 0
+    for _, u in ipairs(groupUnits()) do
+        if UnitExists and UnitExists(u) then
+            members = members + 1
+            local r = unitRole(u)
+            have[r] = (have[r] or 0) + 1
+        end
+    end
+    local open = math.max(0, 5 - members)
+    local tank = math.min(math.max(0, 1 - have.TANK), open)
+    local heal = math.min(math.max(0, 1 - have.HEALER), open - tank)
+    ns.db.need.TANK, ns.db.need.HEALER, ns.db.need.DAMAGER = tank, heal, math.max(0, open - tank - heal)
+    ns.SaveNeeds()
+    ns.Resort()
+    if open == 0 then
+        ns.Print("Your group is already full.")
+    else
+        ns.Print(("Looking for %d: %d tank, %d healer, %d DPS (counting you as %s)."):format(
+            open, tank, heal, ns.db.need.DAMAGER, ns.ROLE_LABEL[ns.MyRole()]:lower()))
+    end
 end
 
 ------------------------------------------------------------------------
