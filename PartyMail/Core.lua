@@ -1,8 +1,8 @@
--- LFG Inbox - core logic: capture whispers, read role/class/level, sort, act
+-- Party Mail - core logic: capture whispers, read role/class/level, sort, act
 local ADDON, ns = ...
 
-local LFGInbox = CreateFrame("Frame", "LFGInboxCore")
-ns.core = LFGInbox
+local PartyMail = CreateFrame("Frame", "PartyMailCore")
+ns.core = PartyMail
 ns.applicants = {}      -- [key] = applicant
 ns.order = {}           -- sorted array of applicants
 ns.unseen = 0
@@ -519,7 +519,7 @@ end
 
 function ns.Print(msg)
     local f = DEFAULT_CHAT_FRAME
-    if f then f:AddMessage("|cff8fd3ffLFG Inbox:|r " .. msg) end
+    if f then f:AddMessage("|cff8fd3ffParty Mail:|r " .. msg) end
 end
 
 ------------------------------------------------------------------------
@@ -548,18 +548,18 @@ end
 ------------------------------------------------------------------------
 -- Events
 ------------------------------------------------------------------------
-LFGInbox:RegisterEvent("ADDON_LOADED")
-LFGInbox:SetScript("OnEvent", function(self, event, ...)
+PartyMail:RegisterEvent("ADDON_LOADED")
+PartyMail:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         if ... ~= ADDON then return end
-        LFGInboxDB = LFGInboxDB or {}
-        copyDefaults(ns.DEFAULTS, LFGInboxDB)
-        if type(LFGInboxDB.templates) ~= "table" or #LFGInboxDB.templates == 0 then
-            LFGInboxDB.templates = {}
-            for i, t in ipairs(ns.DEFAULT_TEMPLATES) do LFGInboxDB.templates[i] = t end
+        PartyMailDB = PartyMailDB or {}
+        copyDefaults(ns.DEFAULTS, PartyMailDB)
+        if type(PartyMailDB.templates) ~= "table" or #PartyMailDB.templates == 0 then
+            PartyMailDB.templates = {}
+            for i, t in ipairs(ns.DEFAULT_TEMPLATES) do PartyMailDB.templates[i] = t end
         end
-        LFGInboxDB.recruiting = false -- always start a session idle
-        ns.db = LFGInboxDB
+        PartyMailDB.recruiting = false -- always start a session idle
+        ns.db = PartyMailDB
         self:UnregisterEvent("ADDON_LOADED")
         self:RegisterEvent("CHAT_MSG_WHISPER")
         self:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -590,9 +590,9 @@ end)
 ------------------------------------------------------------------------
 -- Slash commands
 ------------------------------------------------------------------------
-SLASH_LFGINBOX1 = "/lfgi"
-SLASH_LFGINBOX2 = "/lfginbox"
-SlashCmdList.LFGINBOX = function(arg)
+SLASH_PARTYMAIL1 = "/partymail"
+SLASH_PARTYMAIL2 = "/pmail"
+SlashCmdList.PARTYMAIL = function(arg)
     arg = (arg or ""):lower():match("^%s*(.-)%s*$")
     if arg == "on" then ns.SetRecruiting(true); ns.Print("Recruiting ON - whispers will be collected.")
     elseif arg == "off" then ns.SetRecruiting(false); ns.Print("Recruiting OFF.")
@@ -602,7 +602,7 @@ SlashCmdList.LFGINBOX = function(arg)
         ns.db.minimap.hide = not ns.db.minimap.hide
         if ns.UpdateMinimap then ns.UpdateMinimap() end
     elseif arg == "help" then
-        ns.Print("/lfgi - open | on / off - recruiting | clear | demo - sample applicants | minimap - show/hide button")
+        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | minimap - show/hide button")
     else
         if ns.Toggle then ns.Toggle() end
     end

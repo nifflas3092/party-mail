@@ -1,4 +1,4 @@
--- Minimal WoW API mock for LFG Inbox
+-- Minimal WoW API mock for Party Mail
 local clock = 1000
 function GetTime() return clock end
 function advance(s) clock = clock + s end

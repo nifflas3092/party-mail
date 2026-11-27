@@ -1,4 +1,4 @@
--- LFG Inbox - static data (roles, keywords, dungeons)
+-- Party Mail - static data (roles, keywords, dungeons)
 local _, ns = ...
 
 ns.ROLES = { "TANK", "HEALER", "DAMAGER" }

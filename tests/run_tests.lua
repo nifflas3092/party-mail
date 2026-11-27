@@ -1,4 +1,4 @@
-local ADDON = "LFGInbox"
+local ADDON = "PartyMail"
 local ns = {}
 local dir = ADDON_DIR
 for _, f in ipairs({ "Data.lua", "Core.lua", "UI.lua" }) do
@@ -40,7 +40,7 @@ check(ns.XPStatus(32, 20, 26, 12) == "ok", "xp ok at exactly 12 above lo")
 check(ns.XPStatus(nil, 20, 26, 12) == "unknown", "xp unknown")
 
 -- Load
-fire("ADDON_LOADED", "LFGInbox")
+fire("ADDON_LOADED", "PartyMail")
 check(ns.db ~= nil and #ns.db.templates == 4, "db initialised with templates")
 check(filters and filters.CHAT_MSG_WHISPER, "chat filter registered")
 
@@ -52,7 +52,7 @@ ns.db.dungeon = 5 -- Shadowfang Keep 20-26
 ns.db.need = { TANK = 1, HEALER = 1, DAMAGER = 1 }
 ns.SetRecruiting(true)
 fire("CHAT_MSG_WHISPER", "40 rogue lol", "Orsk Bloodmane", "", "", "", "", 0, 0, "", 0, 1, "Player-1-C")
-check(LFGInboxFrame and LFGInboxFrame:IsShown(), "auto-opened on first applicant")
+check(PartyMailFrame and PartyMailFrame:IsShown(), "auto-opened on first applicant")
 fire("CHAT_MSG_WHISPER", "inv", "Thalric Ashvale", "", "", "", "", 0, 0, "", 0, 2, "Player-1-A") -- warrior via GUID
 advance(3)
 fire("CHAT_MSG_WHISPER", "can heal, 23", "Mirabel Dawnsong", "", "", "", "", 0, 0, "", 0, 3, "Player-1-B") -- priest via GUID
@@ -103,9 +103,9 @@ check(ns.applicants["big friend"] == nil, "group member whisper ignored")
 
 -- UI exercise: refresh, options, popups, demo, slash
 ns.Refresh()
-SlashCmdList.LFGINBOX("help"); SlashCmdList.LFGINBOX("clear"); check(#ns.order == 0, "clear")
-SlashCmdList.LFGINBOX("demo"); check(#ns.order == 6, "demo adds 6")
-SlashCmdList.LFGINBOX(""); SlashCmdList.LFGINBOX(""); -- toggle hide/show
+SlashCmdList.PARTYMAIL("help"); SlashCmdList.PARTYMAIL("clear"); check(#ns.order == 0, "clear")
+SlashCmdList.PARTYMAIL("demo"); check(#ns.order == 6, "demo adds 6")
+SlashCmdList.PARTYMAIL(""); SlashCmdList.PARTYMAIL(""); -- toggle hide/show
 -- click every button script we can find
 local clicked = 0
 local function walk(o, seen)

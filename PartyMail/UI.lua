@@ -1,4 +1,4 @@
--- LFG Inbox - interface
+-- Party Mail - interface
 local _, ns = ...
 
 local W, H = 640, 480
@@ -97,7 +97,7 @@ local function hidePopup() if popup then popup:Hide() end end
 
 local function showPopup(anchor, items, columns)
     if not popup then
-        popup = CreateFrame("Frame", "LFGInboxPopup", UIParent, "BackdropTemplate")
+        popup = CreateFrame("Frame", "PartyMailPopup", UIParent, "BackdropTemplate")
         popup:SetFrameStrata("DIALOG")
         backdrop(popup, 0.04, 0.05, 0.07, 0.98)
         popup.buttons = {}
@@ -343,7 +343,7 @@ local function refresh()
     frame.empty:SetShown(n == 0)
     frame.empty:SetText(db.recruiting
         and "Waiting for whispers... they'll appear here, best match on top."
-        or "Turn on |cff40ff60Recruiting|r (or Post LFG) and incoming whispers will be collected here.\nTry |cff8fd3ff/lfgi demo|r to see how it looks.")
+        or "Turn on |cff40ff60Recruiting|r (or Post LFG) and incoming whispers will be collected here.\nTry |cff8fd3ff/pmail demo|r to see how it looks.")
     frame.count:SetText(("%d applicant%s%s"):format(n, n == 1 and "" or "s", ns.unseen > 0 and (" - " .. ACCENT .. ns.unseen .. " new|r") or ""))
     frame.more:SetText(n > ROWS and ("%d-%d of %d (scroll)"):format(offset + 1, math.min(n, offset + ROWS), n) or "")
 end
@@ -436,7 +436,7 @@ local function buildOptions(parent)
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
     note:SetScript("OnTextChanged", function(self, user) if user then db().note = self:GetText(); refresh() end end)
 
-    local by = label(o, "GameFontDisableSmall", "LFG Inbox by Khabana Games - never auto-invites or auto-replies: every invite and message is your click.")
+    local by = label(o, "GameFontDisableSmall", "Party Mail by Khabana Games - never auto-invites or auto-replies: every invite and message is your click.")
     by:SetPoint("BOTTOMLEFT", 16, 8)
     return o
 end
@@ -445,7 +445,7 @@ end
 -- Main window
 ------------------------------------------------------------------------
 local function build()
-    frame = CreateFrame("Frame", "LFGInboxFrame", UIParent, "BackdropTemplate")
+    frame = CreateFrame("Frame", "PartyMailFrame", UIParent, "BackdropTemplate")
     frame:SetSize(W, H)
     frame:SetPoint("CENTER", 0, 60)
     frame:SetFrameStrata("HIGH")
@@ -457,14 +457,14 @@ local function build()
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:Hide()
     backdrop(frame)
-    if UISpecialFrames then table.insert(UISpecialFrames, "LFGInboxFrame") end
+    if UISpecialFrames then table.insert(UISpecialFrames, "PartyMailFrame") end
 
     local icon = frame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(20, 20)
     icon:SetPoint("TOPLEFT", 12, -9)
     icon:SetTexture("Interface\\Icons\\INV_Letter_15")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    local title = label(frame, "GameFontNormalLarge", "LFG Inbox")
+    local title = label(frame, "GameFontNormalLarge", "Party Mail")
     title:SetPoint("LEFT", icon, "RIGHT", 6, 0)
     local sub = label(frame, "GameFontDisableSmall", "whispers sorted by role, class & level")
     sub:SetPoint("LEFT", title, "RIGHT", 8, -1)
@@ -617,7 +617,7 @@ end
 
 local function buildMinimap()
     if not Minimap then return end
-    mm = CreateFrame("Button", "LFGInboxMinimapButton", Minimap)
+    mm = CreateFrame("Button", "PartyMailMinimapButton", Minimap)
     mm:SetSize(31, 31)
     mm:SetFrameStrata("MEDIUM")
     mm:SetFrameLevel(8)
@@ -654,7 +654,7 @@ local function buildMinimap()
     end)
     mm:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
     tooltip(mm, function()
-        return { "LFG Inbox",
+        return { "Party Mail",
             ns.db.recruiting and "|cff40ff60Recruiting|r" or "|cffaaaaaaNot recruiting|r",
             ("%d applicants, %d new"):format(#ns.order, ns.unseen),
             "Left-click: open   Right-click: recruiting on/off   Drag: move" }
