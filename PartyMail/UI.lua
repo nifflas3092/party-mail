@@ -26,6 +26,7 @@ local listOffset, selectedKey = 0, nil
 -- Widget helpers
 ------------------------------------------------------------------------
 local function backdrop(f, r, g, b, a)
+    f.baseColor = { r or 0.05, g or 0.06, b or 0.08 }
     -- Solid fill so nothing behind the window shows through its text.
     if not f.solidBg then
         f.solidBg = f:CreateTexture(nil, "BACKGROUND", nil, -8)
@@ -154,6 +155,7 @@ local STYLE = {
     good    = { 0.22, 0.55, 0.32, 0.95 },
     danger  = { 0.62, 0.20, 0.20, 0.95 },
     tab     = { 1, 1, 1, 0.04 },
+    tabOn   = { 0.20, 0.45, 0.78, 0.45 },
 }
 local function flat(parent, text, w, h, style)
     local b = CreateFrame("Button", nil, parent)
@@ -186,6 +188,59 @@ local function softBg(f, a)
     t:SetAllPoints()
     t:SetColorTexture(1, 1, 1, a or 0.03)
     return t
+end
+
+-- Unread badge: a round red bubble with the count, a warm glow on the mailbox icon,
+-- and a little bounce whenever the count goes up.
+local CIRCLE_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local function makeUnreadBadge(parent, iconTex, size, anchorTo, ox, oy)
+    local b = CreateFrame("Frame", nil, parent)
+    b:SetSize(size, size)
+    b:SetPoint("CENTER", anchorTo or parent, "TOPRIGHT", ox or 0, oy or 0)
+    b:SetFrameLevel((parent:GetFrameLevel() or 1) + 6)
+    local ring = b:CreateTexture(nil, "BACKGROUND")
+    ring:SetPoint("TOPLEFT", -1, 1)
+    ring:SetPoint("BOTTOMRIGHT", 1, -1)
+    ring:SetColorTexture(1, 1, 1, 0.9)
+    local circle = b:CreateTexture(nil, "ARTWORK")
+    circle:SetAllPoints()
+    circle:SetColorTexture(0.86, 0.16, 0.16, 1)
+    if circle.SetMask then
+        pcall(circle.SetMask, circle, CIRCLE_MASK)
+        pcall(ring.SetMask, ring, CIRCLE_MASK)
+    end
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("CENTER", 0, 0)
+    if iconTex then
+        local glow = parent:CreateTexture(nil, "OVERLAY")
+        glow:SetPoint("TOPLEFT", iconTex, "TOPLEFT", -5, 5)
+        glow:SetPoint("BOTTOMRIGHT", iconTex, "BOTTOMRIGHT", 5, -5)
+        glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+        if glow.SetBlendMode then glow:SetBlendMode("ADD") end
+        glow:SetVertexColor(1, 0.8, 0.35)
+        b.glow = glow
+    end
+    if b.CreateAnimationGroup then
+        local ag = b:CreateAnimationGroup()
+        if ag then
+            local up = ag:CreateAnimation("Translation")
+            up:SetOffset(0, 5); up:SetDuration(0.12); up:SetOrder(1)
+            local down = ag:CreateAnimation("Translation")
+            down:SetOffset(0, -5); down:SetDuration(0.18); down:SetOrder(2)
+            b.bounce = ag
+        end
+    end
+    b.last = 0
+    function b:SetCount(n)
+        n = n or 0
+        self:SetShown(n > 0)
+        if self.glow then self.glow:SetShown(n > 0) end
+        self.text:SetText(n > 9 and "9+" or tostring(n))
+        if n > self.last and self.bounce and self:IsVisible() then self.bounce:Play() end
+        self.last = n
+    end
+    b:SetCount(0)
+    return b
 end
 
 local EMPTY_TEXT = {
@@ -251,6 +306,16 @@ local function makeListRow(parent, i)
     r.preview:SetWidth(LIST_W - 74)
     r.preview:SetJustifyH("LEFT")
     r.preview:SetWordWrap(false)
+    r.divider = r:CreateTexture(nil, "BORDER")
+    r.divider:SetColorTexture(1, 1, 1, 0.05)
+    r.divider:SetHeight(1)
+    r.divider:SetPoint("BOTTOMLEFT", 8, -2)
+    r.divider:SetPoint("BOTTOMRIGHT", -8, -2)
+    r.accent = r:CreateTexture(nil, "ARTWORK")
+    r.accent:SetColorTexture(0.35, 0.65, 1, 1)
+    r.accent:SetWidth(3)
+    r.accent:SetPoint("TOPLEFT", 0, 0)
+    r.accent:SetPoint("BOTTOMLEFT", 0, 0)
     r.dot = r:CreateTexture(nil, "OVERLAY")
     r.dot:SetSize(18, 14)
     r.dot:SetPoint("BOTTOMRIGHT", -8, 7)
@@ -266,7 +331,8 @@ local function updateListRow(r, app)
     if not app then r:Hide() return end
     r:Show()
     local selected = app.key == selectedKey
-    r.bg:SetColorTexture(selected and 0.20 or 1, selected and 0.45 or 1, selected and 0.78 or 1, selected and 0.35 or 0.03)
+    r.bg:SetColorTexture(selected and 0.20 or 1, selected and 0.45 or 1, selected and 0.78 or 1, selected and 0.28 or 0.02)
+    r.accent:SetShown(selected)
     setClassIcon(r.icon, app.class)
     local cr, cg, cb = classColor(app.class)
     r.name:SetText(app.name)
@@ -394,7 +460,8 @@ local function refresh()
         local b = frame.tabs[t]
         local u = ns.Unread(t)
         b:SetText(ns.TAB_LABEL[t] .. (u > 0 and ("  |cff8fd3ff" .. u .. "|r") or ""))
-        b:SetStyle(t == tab and "primary" or "tab")
+        b:SetStyle(t == tab and "tabOn" or "tab")
+        if b.under then b.under:SetShown(t == tab) end
     end
 
     -- recruiting bar only on the Groups tab
@@ -462,6 +529,7 @@ local function refresh()
     end
 
     updatePane(selApp)
+    if frame.unread then frame.unread:SetCount(ns.unseen or 0) end
     if ns.UpdateMinimap then ns.UpdateMinimap() end
 end
 ns.Refresh = refresh
@@ -709,6 +777,43 @@ local function buildOptions()
     end)
     tooltip(me, { "Your role", "Used by the Auto button next to Need. Click to change." })
     y = y - 40
+    do
+        local opL = label(gen, "GameFontHighlight", "Window background opacity:")
+        opL:SetPoint("TOPLEFT", 30, y)
+        local sl = CreateFrame("Slider", nil, gen)
+        sl:SetOrientation("HORIZONTAL")
+        sl:SetSize(220, 16)
+        sl:SetPoint("LEFT", opL, "RIGHT", 14, 0)
+        sl:SetMinMaxValues(30, 100)
+        sl:SetValueStep(5)
+        if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
+        sl:EnableMouse(true)
+        local track = sl:CreateTexture(nil, "BACKGROUND")
+        track:SetColorTexture(1, 1, 1, 0.12)
+        track:SetHeight(4)
+        track:SetPoint("LEFT", 0, 0)
+        track:SetPoint("RIGHT", 0, 0)
+        local thumb = sl:CreateTexture(nil, "OVERLAY")
+        thumb:SetColorTexture(0.45, 0.72, 1, 1)
+        thumb:SetSize(10, 16)
+        sl:SetThumbTexture(thumb)
+        local val = label(gen, "GameFontHighlight", "100%")
+        val:SetPoint("LEFT", sl, "RIGHT", 12, 0)
+        sl:SetScript("OnShow", function(self)
+            local v = math.floor((db().opacity or 1) * 100 + 0.5)
+            self:SetValue(v); val:SetText(v .. "%")
+        end)
+        sl:SetScript("OnValueChanged", function(self, v)
+            v = math.floor(v / 5 + 0.5) * 5
+            val:SetText(v .. "%")
+            db().opacity = v / 100
+            if ns.ApplyOpacity then ns.ApplyOpacity() end
+        end)
+        sl:SetScript("OnMouseWheel", function(self, d) self:SetValue((self:GetValue() or 100) + d * 5) end)
+        sl:EnableMouseWheel(true)
+        tooltip(sl, { "Background opacity", "Makes the Party Mail windows see-through. Text stays fully readable. 100% is solid." })
+        y = y - 40
+    end
     checkbox(gen, "Show a floating Party Mail button on screen (drag it anywhere; click to open or close)",
         function() return db().floatButton end,
         function(v) db().floatButton = v; if ns.UpdateFloat then ns.UpdateFloat() end end, y)
@@ -951,6 +1056,32 @@ local function build()
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:Hide()
     backdrop(frame, 0.05, 0.06, 0.08, 1)
+    -- soft drop shadow
+    local shadow = CreateFrame("Frame", nil, frame)
+    shadow:SetPoint("TOPLEFT", -8, 8)
+    shadow:SetPoint("BOTTOMRIGHT", 8, -10)
+    shadow:SetFrameLevel(math.max(0, (frame:GetFrameLevel() or 1) - 1))
+    local sht = shadow:CreateTexture(nil, "BACKGROUND")
+    sht:SetAllPoints()
+    sht:SetColorTexture(0, 0, 0, 0.35)
+    frame.shadow = sht
+    -- gentle gradient band behind the title and tabs
+    local band = frame:CreateTexture(nil, "BACKGROUND", nil, -5)
+    band:SetPoint("TOPLEFT", 3, -3)
+    band:SetPoint("TOPRIGHT", -3, -3)
+    band:SetHeight(72)
+    band:SetColorTexture(1, 1, 1, 1)
+    if band.SetGradient and CreateColor then
+        pcall(band.SetGradient, band, "VERTICAL", CreateColor(0.06, 0.08, 0.12, 0), CreateColor(0.16, 0.26, 0.42, 0.55))
+    else
+        band:SetColorTexture(0.12, 0.18, 0.28, 0.35)
+    end
+    frame.band = band
+    local accent = frame:CreateTexture(nil, "ARTWORK")
+    accent:SetColorTexture(0.35, 0.6, 0.95, 0.6)
+    accent:SetHeight(1)
+    accent:SetPoint("TOPLEFT", 12, -72)
+    accent:SetPoint("TOPRIGHT", -12, -72)
     if UISpecialFrames then table.insert(UISpecialFrames, "PartyMailFrame") end
     if frame.CreateAnimationGroup then
         local ag = frame:CreateAnimationGroup()
@@ -967,6 +1098,7 @@ local function build()
     icon:SetPoint("TOPLEFT", 14, -11)
     icon:SetTexture("Interface\\Icons\\INV_Letter_15")
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    frame.unread = makeUnreadBadge(frame, icon, 15, icon, 1, 1)
     local title = label(frame, "GameFontNormalLarge", "Party Mail")
     title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
     local sub = label(frame, "GameFontDisableSmall", "your whisper inbox")
@@ -993,6 +1125,11 @@ local function build()
         local b = flat(frame, ns.TAB_LABEL[t], widths[t], 26, "tab")
         b:SetPoint("TOPLEFT", x, -44)
         b:SetScript("OnClick", function() ns.SetTab(t) end)
+        b.under = b:CreateTexture(nil, "OVERLAY")
+        b.under:SetColorTexture(0.45, 0.72, 1, 1)
+        b.under:SetHeight(2)
+        b.under:SetPoint("BOTTOMLEFT", 0, 0)
+        b.under:SetPoint("BOTTOMRIGHT", 0, 0)
         frame.tabs[t] = b
         x = x + widths[t] + 4
     end
@@ -1219,6 +1356,14 @@ local function build()
     reply.hint:SetPoint("LEFT", 10, 0)
     reply:SetScript("OnTextChanged", function(self) self.hint:SetShown(self:GetText() == "") end)
     reply:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    local glow = reply:CreateTexture(nil, "BORDER")
+    glow:SetColorTexture(0.35, 0.65, 1, 0.9)
+    glow:SetHeight(2)
+    glow:SetPoint("BOTTOMLEFT", 0, 0)
+    glow:SetPoint("BOTTOMRIGHT", 0, 0)
+    glow:Hide()
+    reply:SetScript("OnEditFocusGained", function() glow:Show(); rbg:SetColorTexture(0, 0, 0, 0.65) end)
+    reply:SetScript("OnEditFocusLost", function() glow:Hide(); rbg:SetColorTexture(0, 0, 0, 0.45) end)
     local function send()
         local a = ns.applicants[selectedKey or ""]
         local text = reply:GetText()
@@ -1263,10 +1408,26 @@ end
 
 function ns.SetScale(s, quiet) applyScale(frame, "scale", s, quiet, "Window") end
 
+-- Background opacity (text and buttons stay solid).
+local function fadeBg(f, a)
+    if not f or not f.baseColor then return end
+    local c = f.baseColor
+    if f.solidBg then f.solidBg:SetColorTexture(c[1], c[2], c[3], a) end
+    if f.SetBackdropColor then f:SetBackdropColor(c[1], c[2], c[3], a) end
+end
+function ns.ApplyOpacity()
+    local a = math.max(0.3, math.min(1, ns.db.opacity or 1))
+    fadeBg(frame, a)
+    if frame and frame.shadow then frame.shadow:SetAlpha(a) end
+    if frame and frame.band then frame.band:SetAlpha(a) end
+    fadeBg(_G.PartyMailOptionsFrame, a)
+end
+
 function ns.Show()
     if not frame then
         build()
         frame:SetScale(ns.db.scale or 1)
+        ns.ApplyOpacity()
     end
     frame:Show()
     refresh()
@@ -1305,12 +1466,12 @@ local function buildMinimap()
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    mm.badge = mm:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    mm.badge:SetPoint("BOTTOMRIGHT", 2, -2)
+    mm.unread = makeUnreadBadge(mm, ic, 14, ic, 3, 3)
     mm.dot = mm:CreateTexture(nil, "OVERLAY")
-    mm.dot:SetSize(8, 8)
-    mm.dot:SetPoint("TOPRIGHT", -3, -3)
+    mm.dot:SetSize(7, 7)
+    mm.dot:SetPoint("BOTTOMLEFT", 5, 5)
     mm.dot:SetColorTexture(0.25, 1, 0.4, 1)
+    tooltip(mm.dot, { "Recruiting for a group" })
 
     mm:SetScript("OnClick", function(_, btn)
         if btn == "RightButton" then ns.SetRecruiting(not ns.db.recruiting) else ns.Toggle() end
@@ -1357,12 +1518,7 @@ local function buildFloat()
     local hl = fb:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.15)
-    fb.badgeBg = fb:CreateTexture(nil, "OVERLAY")
-    fb.badgeBg:SetSize(18, 14)
-    fb.badgeBg:SetPoint("TOPRIGHT", 4, 4)
-    fb.badgeBg:SetColorTexture(0.25, 0.55, 0.95, 1)
-    fb.badge = fb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fb.badge:SetPoint("CENTER", fb.badgeBg, "CENTER", 0, 0)
+    fb.unread = makeUnreadBadge(fb, ic, 18, fb, -3, -3)
     fb:SetScript("OnClick", function(_, btn)
         if btn == "RightButton" then ns.SetRecruiting(not ns.db.recruiting) else ns.Toggle() end
     end)
@@ -1385,16 +1541,14 @@ function ns.UpdateFloat()
     if ns.db.floatButton and not fb then buildFloat() end
     if not fb then return end
     fb:SetShown(ns.db.floatButton and true or false)
-    local u = ns.unseen or 0
-    fb.badge:SetText(u > 0 and tostring(u) or "")
-    fb.badgeBg:SetShown(u > 0)
+    fb.unread:SetCount(ns.unseen or 0)
 end
 
 function ns.UpdateMinimap()
     if ns.UpdateFloat then ns.UpdateFloat() end
     if not mm then return end
     mm:SetShown(not ns.db.minimap.hide)
-    mm.badge:SetText(ns.unseen > 0 and ("|cff8fd3ff" .. ns.unseen .. "|r") or "")
+    mm.unread:SetCount(ns.unseen or 0)
     mm.dot:SetShown(ns.db.recruiting)
 end
 

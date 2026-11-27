@@ -107,6 +107,7 @@ ns.DEFAULTS = {
     autoStop = true,       -- stop recruiting when the group is full
     collectAll = true,     -- every whisper becomes a conversation, not just LFG replies
     tab = "all",
+    opacity = 1,           -- window background opacity (1 = solid)
     floatButton = false,   -- optional draggable on-screen button
     floatPos = nil,
     smartFilter = true,    -- only whispers that look like LFG replies go in the Groups tab

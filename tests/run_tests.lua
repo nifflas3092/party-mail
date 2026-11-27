@@ -185,6 +185,16 @@ ns.SetToggleKey(nil); check(ns.GetToggleKey() == nil, "binding cleared")
 check(type(PartyMail_Toggle) == "function" and BINDING_NAME_PARTYMAIL_TOGGLE ~= nil, "binding globals exist")
 SlashCmdList.PARTYMAIL("button"); check(ns.db.floatButton == true and PartyMailFloatButton and PartyMailFloatButton:IsShown(), "floating button on")
 SlashCmdList.PARTYMAIL("button"); check(not PartyMailFloatButton:IsShown(), "floating button off")
+-- unread badges + opacity
+ns.ClearAll(); ns.db.recruiting = false
+PartyMailFrame:Hide()
+fire("CHAT_MSG_WHISPER", "hey", "Badge Test", "", "", "", "", 0, 0, "", 0, 70, "Player-1-BT")
+fire("CHAT_MSG_WHISPER", "you there?", "Badge Test", "", "", "", "", 0, 0, "", 0, 71, "Player-1-BT")
+check(PartyMailMinimapButton.unread:IsShown() and PartyMailMinimapButton.unread.text._text == "2", "minimap badge shows 2 unread")
+for i = 1, 11 do fire("CHAT_MSG_WHISPER", "hi " .. i, "Person " .. i, "", "", "", "", 0, 0, "", 0, 80 + i, "Player-1-X" .. i) end
+check(PartyMailMinimapButton.unread.text._text == "9+", "badge caps at 9+")
+ns.db.opacity = 0.5; ns.ApplyOpacity(); ns.db.opacity = 1; ns.ApplyOpacity()
+check(true, "opacity applies without errors")
 -- expiry
 fire("CHAT_MSG_WHISPER", "hey whats up", "Old Pal", "", "", "", "", 0, 0, "", 0, 99, "Player-1-OP"); advance(60 * 30); ns.Resort(); check(#ns.List("group") == 0, "LFG applicants expire after silence"); check(#ns.order > 0, "social conversations stay")
 print(("\n%d passed, %d failed"):format(passes, fails))

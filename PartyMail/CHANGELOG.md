@@ -7,4 +7,4 @@
 - Groups tab is a full LFG helper: replies to your LFG post sorted by role, class and level, best match on top, with a dungeon XP check, Auto-fill for the roles you need (remembered per dungeon), one-click invite, quick replies, /who level lookup and early-leaver warnings.
 - LFG post builder (one click = one post, 30s cooldown).
 - Reads role, class and level from messages in English, German, French, Spanish and Russian.
-- Quiet mode, sound and taskbar flash for new whispers, a minimap button and an optional floating button (both with unread badges), a key binding to open Party Mail, resizable windows, and `/pmail demo` sample conversations.
+- Quiet mode, sound and taskbar flash for new whispers, a minimap button and an optional floating button, both with a red unread badge, a key binding to open Party Mail, resizable windows with a background-opacity slider, and `/pmail demo` sample conversations.
