@@ -22,6 +22,10 @@ local function mock(name)
       if k == "GetCenter" then return 100, 100 end
       if k == "GetEffectiveScale" then return 1 end
       if k == "GetFrameLevel" then return 1 end
+      if k == "GetLeft" then return 100 end
+      if k == "GetTop" then return 700 end
+      if k == "GetScale" then return rawget(self,"_scale") or 1 end
+      if k == "SetScale" then rawset(self,"_scale",(...)); return end
       if k == "GetChecked" then return self._checked end
       if k == "SetChecked" then self._checked = ...; return end
       if k == "CreateTexture" or k == "CreateFontString" then return mock(k) end

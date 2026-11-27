@@ -113,6 +113,9 @@ local function walk(o, seen)
   if o._scripts and o._scripts.OnClick then pcall(o._scripts.OnClick, o, "LeftButton"); clicked = clicked + 1 end
   for k, v in pairs(o) do if type(v) == "table" then walk(v, seen) end end
 end
+SlashCmdList.PARTYMAIL("scale 1.3"); check(ns.db.scale == 1.3 and PartyMailFrame:GetScale() == 1.3, "scale command")
+SlashCmdList.PARTYMAIL("scale 500"); check(ns.db.scale == 1.8, "scale clamps high")
+ns.SetScale(0.1); check(ns.db.scale == 0.6, "scale clamps low")
 -- expiry
 advance(60 * 30); ns.Resort(); check(#ns.order == 0, "applicants expire after silence")
 print(("\n%d passed, %d failed"):format(passes, fails))

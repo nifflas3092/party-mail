@@ -471,6 +471,36 @@ local function build()
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
 
+    -- Size controls: A- / A+ in the title bar, and a drag grip in the corner
+    local bigger = button(frame, "A+", 28, 20)
+    bigger:SetPoint("RIGHT", close, "LEFT", -2, 0)
+    bigger:SetScript("OnClick", function() ns.SetScale((ns.db.scale or 1) + 0.1) end)
+    tooltip(bigger, { "Bigger", "Makes the window bigger. You can also drag the bottom-right corner, or type /pmail scale 1.2" })
+    local smaller = button(frame, "A-", 28, 20)
+    smaller:SetPoint("RIGHT", bigger, "LEFT", -2, 0)
+    smaller:SetScript("OnClick", function() ns.SetScale((ns.db.scale or 1) - 0.1) end)
+    tooltip(smaller, { "Smaller", "Makes the window smaller. You can also drag the bottom-right corner, or type /pmail scale 0.8" })
+
+    local grip = CreateFrame("Button", nil, frame)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", -3, 3)
+    grip:SetFrameLevel(frame:GetFrameLevel() + 30)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function(self)
+        local cx = GetCursorPosition()
+        local startX, startScale = cx, ns.db.scale or 1
+        local ui = UIParent:GetEffectiveScale()
+        self:SetScript("OnUpdate", function()
+            local x = GetCursorPosition()
+            local deltaPx = (x - startX) / ui          -- in UIParent units
+            ns.SetScale(startScale * (1 + deltaPx / (W * startScale)), true)
+        end)
+    end)
+    grip:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    tooltip(grip, { "Resize", "Drag to make the window bigger or smaller." })
+
     -- Row 1: recruiting toggle + dungeon picker
     frame.recruit = button(frame, "", 130, 24)
     frame.recruit:SetPoint("TOPLEFT", 12, -38)
@@ -598,7 +628,32 @@ local function build()
     end)
 end
 
-function ns.Show() if not frame then build() end frame:Show() refresh() end
+-- Scale the window, keeping its top-left corner where it is on screen.
+local MIN_SCALE, MAX_SCALE = 0.6, 1.8
+function ns.SetScale(s, quiet)
+    s = tonumber(s)
+    if not s then return end
+    s = math.max(MIN_SCALE, math.min(MAX_SCALE, math.floor(s * 100 + 0.5) / 100))
+    ns.db.scale = s
+    if not frame then return end
+    local old = frame:GetScale() or 1
+    local left, top = frame:GetLeft(), frame:GetTop()
+    frame:SetScale(s)
+    if left and top then
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / s, top * old / s)
+    end
+    if not quiet then ns.Print(("Window size %d%%."):format(s * 100)) end
+end
+
+function ns.Show()
+    if not frame then
+        build()
+        frame:SetScale(ns.db.scale or 1)
+    end
+    frame:Show()
+    refresh()
+end
 function ns.Toggle()
     if not frame then build() end
     if frame:IsShown() then frame:Hide() else ns.Show() end

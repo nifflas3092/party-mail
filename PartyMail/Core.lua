@@ -598,11 +598,19 @@ SlashCmdList.PARTYMAIL = function(arg)
     elseif arg == "off" then ns.SetRecruiting(false); ns.Print("Recruiting OFF.")
     elseif arg == "clear" then ns.ClearAll()
     elseif arg == "demo" then ns.Demo()
+    elseif arg:match("^scale") then
+        local v = tonumber(arg:match("^scale%s+([%d%.]+)"))
+        if v then
+            if v > 10 then v = v / 100 end -- accept "120" as 120%
+            ns.SetScale(v)
+        else
+            ns.Print("Usage: /pmail scale 0.8  (0.6 to 1.8, 1 = normal). Or drag the window's bottom-right corner.")
+        end
     elseif arg == "minimap" then
         ns.db.minimap.hide = not ns.db.minimap.hide
         if ns.UpdateMinimap then ns.UpdateMinimap() end
     elseif arg == "help" then
-        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | minimap - show/hide button")
+        ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | scale 0.8 - window size | minimap - show/hide button")
     else
         if ns.Toggle then ns.Toggle() end
     end

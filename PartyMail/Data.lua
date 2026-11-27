@@ -101,4 +101,5 @@ ns.DEFAULTS = {
     channel = nil,
     minimap = { angle = 210, hide = false },
     note = "",
+    scale = 1,
 }
