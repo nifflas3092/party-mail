@@ -755,7 +755,8 @@ SlashCmdList.PARTYMAIL = function(arg)
     elseif arg == "off" then ns.SetRecruiting(false); ns.Print("Recruiting OFF.")
     elseif arg == "clear" then ns.ClearAll()
     elseif arg == "demo" then ns.Demo()
-    elseif arg:match("^demo%s+%d+") then ns.StressDemo(tonumber(arg:match("%d+")))
+    elseif arg:match("^demo%s*%d+$") or arg:match("^stress") then
+        ns.StressDemo(tonumber(arg:match("(%d+)")) or 30)
     elseif arg:match("^scale") then
         local v = tonumber(arg:match("^scale%s+([%d%.]+)"))
         if v then
@@ -769,8 +770,10 @@ SlashCmdList.PARTYMAIL = function(arg)
         if ns.UpdateMinimap then ns.UpdateMinimap() end
     elseif arg == "help" then
         ns.Print("/pmail - open | on / off - recruiting | clear | demo - sample applicants | demo 30 - stress test | scale 0.8 - window size | minimap - show/hide button")
-    else
+    elseif arg == "" then
         if ns.Toggle then ns.Toggle() end
+    else
+        ns.Print(("Unknown command '%s'. Type /pmail help for the list."):format(arg))
     end
 end
 
