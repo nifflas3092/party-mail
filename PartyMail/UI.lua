@@ -545,13 +545,9 @@ local function buildOptions()
     note:SetScript("OnShow", function(self) self:SetText(db().note or "") end)
     note:SetScript("OnTextChanged", function(self, user) if user then db().note = self:GetText(); refresh() end end)
 
-    -- Footer sits under the last setting, and the window grows to fit everything.
-    y = y - 22 - 24 - 28
-    local by = label(o, "GameFontDisable", "Khabana Games")
-    by:SetPoint("TOPLEFT", 20, y)
-    by:SetWidth(OW - 60)
-    by:SetJustifyH("LEFT")
-    o:SetHeight(-y + 40)
+    -- The window grows to fit everything above.
+    y = y - 22 - 24
+    o:SetHeight(-y + 24)
     return o
 end
 
