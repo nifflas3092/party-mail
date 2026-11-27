@@ -547,7 +547,7 @@ local function buildOptions()
 
     -- Footer sits under the last setting, and the window grows to fit everything.
     y = y - 22 - 24 - 28
-    local by = label(o, "GameFontDisable", "Party Mail by Khabana Games - never auto-invites or auto-replies. Every action is your click.")
+    local by = label(o, "GameFontDisable", "Khabana Games")
     by:SetPoint("TOPLEFT", 20, y)
     by:SetWidth(OW - 60)
     by:SetJustifyH("LEFT")
