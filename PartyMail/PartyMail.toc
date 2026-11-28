@@ -2,7 +2,7 @@
 ## Title: Party Mail |cff8fd3ff(Forever)|r
 ## Notes: A chat-style whisper inbox - Friends & Guild, Groups (LFG), Trade and Everyone else, with replies, unread counts and LFG tools.
 ## Author: Khabana Games
-## Version: 1.0.0
+## Version: 1.0.1
 ## SavedVariables: PartyMailDB
 ## IconTexture: Interface\Icons\INV_Letter_15
 ## X-Category: Group Finder

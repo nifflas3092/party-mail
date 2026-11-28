@@ -195,6 +195,12 @@ for i = 1, 11 do fire("CHAT_MSG_WHISPER", "hi " .. i, "Person " .. i, "", "", ""
 check(PartyMailMinimapButton.unread.text._text == "9+", "badge caps at 9+")
 ns.db.opacity = 0.5; ns.ApplyOpacity(); ns.db.opacity = 1; ns.ApplyOpacity()
 check(true, "opacity applies without errors")
+-- 1.0.1: counts agree right after opening
+ns.ClearAll(); ns.db.recruiting = false; PartyMailFrame:Hide()
+fire("CHAT_MSG_WHISPER", "one", "Count A", "", "", "", "", 0, 0, "", 0, 200, "Player-1-CA")
+fire("CHAT_MSG_WHISPER", "two", "Count B", "", "", "", "", 0, 0, "", 0, 201, "Player-1-CB")
+ns.SetTab("all"); ns.Show()
+check(ns.unseen == 1 and PartyMailFrame.tabs.all._text:find("1") and not PartyMailFrame.tabs.all._text:find("2") and PartyMailFrame.unread.text._text == "1", "tab count and badge agree after opening: " .. PartyMailFrame.tabs.all._text .. " / " .. PartyMailFrame.unread.text._text)
 -- expiry
 fire("CHAT_MSG_WHISPER", "hey whats up", "Old Pal", "", "", "", "", 0, 0, "", 0, 99, "Player-1-OP"); advance(60 * 30); ns.Resort(); check(#ns.List("group") == 0, "LFG applicants expire after silence"); check(#ns.order > 0, "social conversations stay")
 print(("\n%d passed, %d failed"):format(passes, fails))

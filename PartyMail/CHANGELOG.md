@@ -1,5 +1,9 @@
 # Party Mail changelog
 
+## 1.0.1
+- Unread counts on the tabs and the mailbox badge now update the moment you open a conversation.
+- The empty-inbox message no longer shows twice.
+
 ## 1.0.0
 - First release for World of Warcraft: Forever.
 - A chat-style whisper inbox: conversations on the left, message bubbles on the right, and a reply box so you can answer without leaving the window.

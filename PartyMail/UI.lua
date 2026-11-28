@@ -455,6 +455,18 @@ local function refresh()
     local db = ns.db
     local tab = db.tab or "all"
 
+    -- settle which conversation is open first, so the unread counts below are current
+    currentList = ns.List(tab)
+    local selApp = selectedKey and ns.applicants[selectedKey]
+    local inTab = false
+    for _, a in ipairs(currentList) do if a == selApp then inTab = true break end end
+    if not inTab then selApp = currentList[1]; selectedKey = selApp and selApp.key end
+    if selApp and frame:IsShown() and (selApp.unread or 0) > 0 then
+        selApp.unread = 0
+        if selApp.status == "new" then selApp.status = "seen" end
+    end
+    ns.unseen = ns.Unread("all")
+
     -- tabs with unread counts
     for _, t in ipairs(ns.TABS) do
         local b = frame.tabs[t]
@@ -492,26 +504,14 @@ local function refresh()
     end
 
     -- conversation list
-    currentList = ns.List(tab)
     local bodyH = (H - (showRB and 154 or 80) - 14)
     visibleRows = math.max(1, math.min(MAXROWS, math.floor(bodyH / ROW_H)))
     local n = #currentList
     listOffset = math.max(0, math.min(listOffset, n - visibleRows))
-    -- keep a valid selection in this tab
-    local selApp = selectedKey and ns.applicants[selectedKey]
-    local inTab = false
-    for _, a in ipairs(currentList) do if a == selApp then inTab = true break end end
-    if not inTab then selApp = currentList[1]; selectedKey = selApp and selApp.key end
-    if selApp and frame:IsShown() and (selApp.unread or 0) > 0 then
-        selApp.unread = 0
-        if selApp.status == "new" then selApp.status = "seen" end
-        ns.unseen = ns.Unread("all")
-    end
     for i = 1, MAXROWS do
         updateListRow(listRows[i], i <= visibleRows and currentList[i + listOffset] or nil)
     end
-    frame.listEmpty:SetShown(n == 0)
-    frame.listEmpty:SetText(EMPTY_TEXT[tab])
+    frame.listEmpty:SetShown(false) -- the conversation pane already shows the empty message
 
     -- list scroll indicator
     local sb = frame.listInd
