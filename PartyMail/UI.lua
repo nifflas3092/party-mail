@@ -17,6 +17,7 @@ local BACKDROP = {
     insets = { left = 3, right = 3, top = 3, bottom = 3 },
 }
 local ACCENT = "|cff8fd3ff"
+local LOGO = "Interface\\AddOns\\PartyMail\\Media\\icon"  -- the "inv" postage stamp logo
 
 local frame
 local popup -- shared popup menu
@@ -1096,12 +1097,13 @@ local function build()
     local icon = frame:CreateTexture(nil, "ARTWORK")
     icon:SetSize(22, 22)
     icon:SetPoint("TOPLEFT", 14, -11)
-    icon:SetTexture("Interface\\Icons\\INV_Letter_15")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture(LOGO)
     frame.unread = makeUnreadBadge(frame, icon, 15, icon, 1, 1)
     local title = label(frame, "GameFontNormalLarge", "Party Mail")
+    title:SetTextColor(0.953, 0.910, 0.824)  -- logo cream
     title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    local sub = label(frame, "GameFontDisableSmall", "your whisper inbox")
+    local sub = label(frame, "GameFontDisableSmall", "Whisper Inbox & LFG Helper")
+    sub:SetTextColor(0.878, 0.408, 0.333)  -- logo post red, lifted for dark backgrounds
     sub:SetPoint("LEFT", title, "RIGHT", 10, -1)
     local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -2, -2)
@@ -1460,8 +1462,7 @@ local function buildMinimap()
     local ic = mm:CreateTexture(nil, "BACKGROUND")
     ic:SetSize(20, 20)
     ic:SetPoint("CENTER", 0, 1)
-    ic:SetTexture("Interface\\Icons\\INV_Letter_15")
-    ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ic:SetTexture(LOGO)
     local border = mm:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")
@@ -1513,8 +1514,7 @@ local function buildFloat()
     local ic = fb:CreateTexture(nil, "ARTWORK")
     ic:SetPoint("TOPLEFT", 3, -3)
     ic:SetPoint("BOTTOMRIGHT", -3, 3)
-    ic:SetTexture("Interface\\Icons\\INV_Letter_15")
-    ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ic:SetTexture(LOGO)
     local hl = fb:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.15)

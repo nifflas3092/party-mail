@@ -1,4 +1,4 @@
-# Party Mail (World of Warcraft: Forever)
+# Party Mail: Whisper Inbox & LFG Helper (World of Warcraft: Forever)
 
 A chat-style whisper inbox. Every whisper becomes a conversation, sorted into **Friends & Guild**, **Groups**, **Trade** and **Everyone else**, with unread counts and a reply box. The Groups tab sorts LFG replies by role, class and level, with a dungeon XP check, Auto-fill, invites and early-leaver warnings.
 

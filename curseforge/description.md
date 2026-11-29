@@ -1,4 +1,4 @@
-# Party Mail — your whisper inbox
+# Party Mail: Whisper Inbox & LFG Helper
 
 **Whispers scroll away. Friends, traders and LFG replies all pile into the same chat box. Party Mail gives them a proper home.**
 
@@ -22,7 +22,7 @@ Post "LF1M healer" and get 50 whispers? The Groups tab sorts the replies for you
 Party Mail **never auto-invites, auto-replies or auto-posts.** Every invite and every message is your own click or keypress.
 
 ### Getting started
-Type **`/pmail`** or click the envelope on your minimap. Want a preview first? **`/pmail demo`** fills every tab with sample conversations.
+Type **`/pmail`** or click the "inv" stamp on your minimap. Want a preview first? **`/pmail demo`** fills every tab with sample conversations.
 
 **Commands:** `/pmail` open · `/pmail on` / `off` (LFG recruiting) · `/pmail demo` · `/pmail minimap` · `/pmail help`
 

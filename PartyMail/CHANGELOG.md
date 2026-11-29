@@ -1,5 +1,9 @@
 # Party Mail changelog
 
+## 1.0.2
+- New look: the "inv" postage stamp logo replaces the old envelope in the window header, on the minimap button, on the floating button and in the AddOns list.
+- The window header and AddOns list now read "Party Mail - Whisper Inbox & LFG Helper", matching the CurseForge page.
+
 ## 1.0.1
 - Unread counts on the tabs and the mailbox badge now update the moment you open a conversation.
 - The empty-inbox message no longer shows twice.
