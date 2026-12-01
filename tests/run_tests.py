@@ -271,5 +271,17 @@ G.SlashCmdList.LOOTPOP("")
 check("options toggle closed", not opt._shown)
 check("never sent chat overall", len(list(G.sent.values())) == 0)
 
+# borders are one real pixel, never rounded away
+lua.execute("""
+  _px_frame = { GetEffectiveScale = function() return 0.64 end }
+  _old_pss = GetPhysicalScreenSize
+  GetPhysicalScreenSize = function() return 2560, 1440 end
+  _px = LootPop.OnePixel(_px_frame)
+  GetPhysicalScreenSize = _old_pss
+  _px_none = LootPop.OnePixel({})
+""")
+check("one pixel at 1440p, scale 0.64", abs(G._px - 768 / (1440 * 0.64)) < 1e-6, G._px)
+check("one pixel falls back to 1", G._px_none == 1, G._px_none)
+
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

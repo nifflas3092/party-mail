@@ -90,9 +90,31 @@ local function Edge(f, point1, point2, horizontal)
   t:SetTexture(FLAT)
   t:SetPoint(point1)
   t:SetPoint(point2)
+  t.horizontal = horizontal
   if horizontal then t:SetHeight(1) else t:SetWidth(1) end
+  -- don't let the game round a thin line away to nothing
+  if t.SetSnapToPixelGrid then pcall(t.SetSnapToPixelGrid, t, false) end
+  if t.SetTexelSnappingBias then pcall(t.SetTexelSnappingBias, t, 0) end
   return t
 end
+
+-- Size of one real screen pixel in this frame's units, so 1-pixel borders
+-- never round down to zero (that made the right edge vanish at some UI scales).
+local function OnePixel(f)
+  local eff = f.GetEffectiveScale and f:GetEffectiveScale()
+  local _, ph
+  if GetPhysicalScreenSize then _, ph = GetPhysicalScreenSize() end
+  if type(eff) ~= "number" or eff <= 0 or type(ph) ~= "number" or ph <= 0 then return 1 end
+  return 768 / (ph * eff)
+end
+
+local function FixEdges(f)
+  local px = OnePixel(f)
+  for _, e in ipairs(f.edges) do
+    if e.horizontal then e:SetHeight(px) else e:SetWidth(px) end
+  end
+end
+LP.OnePixel = OnePixel
 
 local function OnEnter(self)
   self.paused = true
@@ -209,6 +231,7 @@ function LP.Layout()
   local scale = db.scale or 1
   for i, f in ipairs(active) do
     f:SetScale(scale)
+    FixEdges(f)
     f:ClearAllPoints()
     local offset = (i - 1) * (H + SPACING)
     if db.growUp then
