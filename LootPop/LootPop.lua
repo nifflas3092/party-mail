@@ -4,7 +4,7 @@
 -- Only shows things. It never sends chat, loots, or clicks anything for you.
 
 local P = LootPopPatterns
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 
 local W, H, SPACING = 270, 48, 5
 local FADE_IN, FADE_OUT, SLIDE = 0.25, 0.6, 28
@@ -110,8 +110,27 @@ end
 
 local function FixEdges(f)
   local px = OnePixel(f)
+  if f.px == px then return end
+  f.px = px
   for _, e in ipairs(f.edges) do
     if e.horizontal then e:SetHeight(px) else e:SetWidth(px) end
+  end
+  local ic, e = f.icon, f.iconEdges
+  if ic and e then
+    for _, t in ipairs(e) do t:ClearAllPoints() end
+    -- top and bottom span the corners; left and right sit between them
+    e[1]:SetPoint("BOTTOMLEFT", ic, "TOPLEFT", -px, 0)
+    e[1]:SetPoint("BOTTOMRIGHT", ic, "TOPRIGHT", px, 0)
+    e[1]:SetHeight(px)
+    e[2]:SetPoint("TOPLEFT", ic, "BOTTOMLEFT", -px, 0)
+    e[2]:SetPoint("TOPRIGHT", ic, "BOTTOMRIGHT", px, 0)
+    e[2]:SetHeight(px)
+    e[3]:SetPoint("TOPRIGHT", ic, "TOPLEFT", 0, 0)
+    e[3]:SetPoint("BOTTOMRIGHT", ic, "BOTTOMLEFT", 0, 0)
+    e[3]:SetWidth(px)
+    e[4]:SetPoint("TOPLEFT", ic, "TOPRIGHT", 0, 0)
+    e[4]:SetPoint("BOTTOMLEFT", ic, "BOTTOMRIGHT", 0, 0)
+    e[4]:SetWidth(px)
   end
 end
 LP.OnePixel = OnePixel
@@ -179,10 +198,16 @@ local function NewToast()
   f.icon:SetSize(36, 36)
   f.icon:SetPoint("LEFT", 10, 0)
   f.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-  f.iconBorder = f:CreateTexture(nil, "ARTWORK", nil, -1)
-  f.iconBorder:SetTexture(FLAT)
-  f.iconBorder:SetPoint("TOPLEFT", f.icon, -1, 1)
-  f.iconBorder:SetPoint("BOTTOMRIGHT", f.icon, 1, -1)
+  -- a full square frame around the icon: four lines just outside it,
+  -- sized to one real pixel in FixEdges so no side gets rounded away
+  f.iconEdges = {}
+  for i = 1, 4 do
+    local t = f:CreateTexture(nil, "ARTWORK", nil, 1)
+    t:SetTexture(FLAT)
+    if t.SetSnapToPixelGrid then pcall(t.SetSnapToPixelGrid, t, false) end
+    if t.SetTexelSnappingBias then pcall(t.SetTexelSnappingBias, t, 0) end
+    f.iconEdges[i] = t
+  end
 
   f.count = f:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
   f.count:SetPoint("BOTTOMRIGHT", f.icon, -1, 2)
@@ -203,6 +228,7 @@ local function NewToast()
   f:SetScript("OnLeave", OnLeave)
   f:SetScript("OnClick", OnClick)
   f.paused, f.bump, f.slide, f.glowOn, f.data = false, 0, 0, false, false
+  FixEdges(f)
   return f
 end
 
@@ -211,7 +237,7 @@ local function Paint(f)
   local r, g, b = d.r, d.g, d.b
   for _, e in ipairs(f.edges) do e:SetVertexColor(r, g, b, 0.85) end
   f.accent:SetVertexColor(r, g, b, 1)
-  f.iconBorder:SetVertexColor(r, g, b, 1)
+  for _, e in ipairs(f.iconEdges) do e:SetVertexColor(r, g, b, 1) end
   f.icon:SetTexture(d.icon or QMARK)
   f.title:SetText(d.title or "")
   f.title:SetTextColor(r, g, b)

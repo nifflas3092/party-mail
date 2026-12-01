@@ -29,7 +29,7 @@ lua.execute(read(os.path.join(ROOT, "tests", "mock.lua")))
 toc = read(os.path.join(ADDON, "LootPop.toc"))
 files = [l.strip() for l in toc.splitlines() if l.strip() and not l.startswith("#")]
 check("toc lists 3 files", files == ["Patterns.lua", "LootPop.lua", "Options.lua"], files)
-check("toc interface", "## Interface: 16001" in toc and "## Author: Khabana Games" in toc and "## Version: 0.1.0" in toc)
+check("toc interface", "## Interface: 16001" in toc and "## Author: Khabana Games" in toc and "## Version: 0.1.1" in toc)
 for name in files:
     lua.execute(read(os.path.join(ADDON, name)))
 G = lua.globals()
@@ -270,6 +270,17 @@ check("checkbox writes db", db.money is False)
 G.SlashCmdList.LOOTPOP("")
 check("options toggle closed", not opt._shown)
 check("never sent chat overall", len(list(G.sent.values())) == 0)
+
+# every card has a full four-sided frame around its icon
+lua.execute("""
+  LootPop.Test()
+  _icon_ok = true
+  for _, f in ipairs(LootPop._active()) do
+    if type(rawget(f, "iconEdges")) ~= "table" or #f.iconEdges ~= 4 or rawget(f, "iconBorder") then _icon_ok = false end
+  end
+  _icon_n = #LootPop._active()
+""")
+check("every card has 4 icon frame lines", G._icon_ok and G._icon_n > 0, G._icon_n)
 
 # borders are one real pixel, never rounded away
 lua.execute("""

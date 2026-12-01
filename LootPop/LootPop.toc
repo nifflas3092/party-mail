@@ -2,7 +2,7 @@
 ## Title: |cffffb84dLoot Pop|r
 ## Notes: Neat pop-up cards for your loot, money, currency, reputation and level-ups.
 ## Author: Khabana Games
-## Version: 0.1.0
+## Version: 0.1.1
 ## SavedVariables: LootPopDB
 
 Patterns.lua
